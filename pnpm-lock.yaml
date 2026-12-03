@@ -10,7 +10,7 @@ importers:
     dependencies:
       '@bojanrajkovic/go-duration':
         specifier: ^0.1.0
-        version: 0.1.0(temporal-polyfill@1.0.8)
+        version: 0.1.0(temporal-polyfill@1.0.9)
       '@sinclair/typebox':
         specifier: ^0.34.47
         version: 0.34.52
@@ -22,7 +22,7 @@ importers:
         version: 8.2.0
       temporal-polyfill:
         specifier: ^1.0.8
-        version: 1.0.8
+        version: 1.0.9
     devDependencies:
       '@changesets/cli':
         specifier: 3.1.0
@@ -1341,14 +1341,14 @@ packages:
     resolution: {integrity: sha512-yDPMNjp4WyfYBkHnjIRLfca1i6KMyGCtsVgoKe/z1+6vukgaENdgGBZt+ZmKPc4gavvEZ5OgHfHdrazhgNyG7w==}
     engines: {node: '>=12'}
 
-  temporal-polyfill@1.0.8:
-    resolution: {integrity: sha512-RCCGa0GddT099XG49ijdD0tDf86L8vfuZun1+JyJiO4Y2NP9PACQsG0OnvNPXwVLisdvhr/zqL2nhKQmXXx08A==}
+  temporal-polyfill@1.0.9:
+    resolution: {integrity: sha512-DPZZyb4Q8fwVUtWCN0Ugj4ZEHC0BfNHJxqRkNKpCSC9A0m7KowVRBz6mq8SjVvafMG+f7y8uioOICCNmj+j84Q==}
 
   temporal-spec@1.0.1:
     resolution: {integrity: sha512-wxVoanmDeavXie1vu2JaQ3WIc3JZnWAOYFBsJyATaVsXsycKYUflGsyBmrRSnoCpZJpwPyr38VpgSUlQ8CbFxg==}
 
-  temporal-utils@1.0.4:
-    resolution: {integrity: sha512-4mAcgbWlaxe+gn23gk8g0iHxCVGVOhKzSCfF5HM3lfvH8BdT+/pBmH/R/E4CrIse+koUgs8ThkPzCLnui6Fi8w==}
+  temporal-utils@1.0.5:
+    resolution: {integrity: sha512-8gRTzLbYDO3e4riWZ+wbKQ70Q8A5j8EI7fpSPgni151f/dDg26mPwfin1d/xk0TssDGuPE3hNfUwWsZf9DZi3A==}
 
   tinybench@6.2.5:
     resolution: {integrity: sha512-b/8GRMdnY4cqkfCLyaFpTGIv1qwfi3oT0mWaepwT++6Z/ZrYehNfZZ2JDKVLKGhNoEkS3IIB1ELtCT0XS5DtOA==}
@@ -1509,9 +1509,9 @@ snapshots:
 
   '@babel/helper-validator-identifier@7.29.7': {}
 
-  '@bojanrajkovic/go-duration@0.1.0(temporal-polyfill@1.0.8)':
+  '@bojanrajkovic/go-duration@0.1.0(temporal-polyfill@1.0.9)':
     optionalDependencies:
-      temporal-polyfill: 1.0.8
+      temporal-polyfill: 1.0.9
 
   '@changesets/apply-release-plan@8.2.0':
     dependencies:
@@ -2493,14 +2493,14 @@ snapshots:
     dependencies:
       ansi-regex: 6.6.0
 
-  temporal-polyfill@1.0.8:
+  temporal-polyfill@1.0.9:
     dependencies:
       temporal-spec: 1.0.1
-      temporal-utils: 1.0.4
+      temporal-utils: 1.0.5
 
   temporal-spec@1.0.1: {}
 
-  temporal-utils@1.0.4: {}
+  temporal-utils@1.0.5: {}
 
   tinybench@6.2.5: {}
 

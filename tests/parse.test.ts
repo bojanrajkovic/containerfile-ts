@@ -295,7 +295,7 @@ describe("parse() errors", () => {
     [
       "a single-quoted variable in FROM",
       "FROM 'node:${V}'",
-      { line: 1, field: "arguments", message: "only double quotes around the whole image" },
+      { line: 1, field: "arguments", message: "except double quotes around the whole image" },
     ],
     ["an escaped variable in FROM", "FROM \\$BASE", { line: 1, field: "arguments" }],
     ["a partly quoted variable in FROM", 'FROM "node":${V}', { line: 1, field: "arguments" }],

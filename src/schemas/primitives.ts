@@ -34,7 +34,7 @@ const PortSchemaBase = Type.Integer({
 export const PortSchema = Type.Unsafe<Port>(PortSchemaBase);
 
 /**
- * Schema for Docker image names, after `replaceImageVariables()`.
+ * Schema for Docker image names. `replaceImageVariables()` replaces any variables first.
  * Supports: simple names (nginx), registry paths (ghcr.io/user/app),
  * tags (node:18), and digests (nginx@sha256:abc...).
  *
@@ -87,12 +87,21 @@ export function validatePort(
 }
 
 /**
- * A variable as BuildKit reads it: `$NAME`, or `${NAME}` with an optional modifier. The group
- * holds the default of `${NAME:-word}` or `${NAME-word}`. It matches only a `${}` with no
- * variable inside, so repeated replacement works from the innermost one out.
+ * Matches a BuildKit variable, either `$NAME` or `${NAME}` with an optional modifier. The
+ * capture group contains the default from `${NAME:-word}` or `${NAME-word}`. The expression
+ * skips a `${}` that contains another variable, so `replaceVariables()` applies it repeatedly.
  */
 const VARIABLE =
   /\$(?:[a-zA-Z_]\w*|\{[a-zA-Z_]\w*(?::?-([^$}]*)|(?::?[+?]|[#%])[^$}]*|(?:\/\/|\/(?!\/))[^$}/]*\/[^$}]*)?\})/g;
+
+/** Replace every variable in `text`, working from the innermost ones outward. */
+function replaceVariables(
+  text: string,
+  replacement: (defaultWord: string | undefined) => string,
+): string {
+  const replaced = text.replace(VARIABLE, (_match, word?: string) => replacement(word));
+  return replaced === text ? text : replaceVariables(replaced, replacement);
+}
 
 /**
  * Replace the variables in an image name, so `validateImageName()` can check the text around
@@ -118,25 +127,21 @@ function replaceImageVariables(
     ]);
   }
 
-  // A space marks an unknown value. The image has none of its own.
-  let text = image;
-  let previous;
-  do {
-    previous = text;
-    text = text.replace(VARIABLE, (_match, word?: string) => word || " ");
-  } while (text !== previous);
-
-  if (text.includes("$")) {
+  // A space marks a variable whose value is unknown. The check above rejects whitespace, so
+  // every space is a marker. Check the syntax before filling in any default, because a default
+  // could join the text before it and form a new variable.
+  if (replaceVariables(image, () => " ").includes("$")) {
     return err([
       validationError(field, "has a `$` that doesn't start a valid variable like ${NAME}", image),
     ]);
   }
+  const text = replaceVariables(image, (word) => word || " ");
   return ok(text.replace(/@ +$/, "@sha256:0").replace(/ +/g, "0"));
 }
 
 /**
  * Validate a value as an ImageName. Variables can appear anywhere in it, with any modifier
- * BuildKit supports. The text around the variables and any defaults must be valid.
+ * BuildKit supports. The name must be valid once `replaceImageVariables()` replaces them.
  */
 export function validateImageName(
   value: unknown,

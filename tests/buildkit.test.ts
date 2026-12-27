@@ -75,7 +75,7 @@ describeWithBuildKit("BuildKit parses rendered output as modeled", () => {
           fc
             .tuple(
               fc.constantFrom("", ":-", "-", ":+", "+", ":?", "?", "#", "%", "/", "//", ":=", ":"),
-              fc.constantFrom("", "a", "*", "a/b", "${B}", " "),
+              fc.constantFrom("", "a", "*", "a/b", "${B}", "${B:-b/c}", " "),
             )
             .map(([modifier, word]) => `\${A${modifier}${word}}`),
         ),
@@ -92,6 +92,8 @@ describeWithBuildKit("BuildKit parses rendered output as modeled", () => {
           expect(parsed.instructions.map((i) => i.cmd)).toEqual(["FROM", "RUN"]);
           expect(parsed.instructions[0]?.args).toEqual([text]);
           expect(parsed.instructions[0]?.error).toBeUndefined();
+          // BuildKit read every `$` as part of a variable.
+          expect(parsed.instructions[0]?.command?.["BaseName"]).not.toMatch(/[${}]/);
         });
       }),
       { numRuns: 1000 },

@@ -282,6 +282,7 @@ A mount renders as one comma-separated flag, so paths and ids can't contain a co
 ```typescript
 containerfile([
   arg("REGISTRY", { defaultValue: "docker.io" }),
+  arg("VERSION"),
   from("${REGISTRY}/library/node:${VERSION:-20}"),
 ]);
 ```

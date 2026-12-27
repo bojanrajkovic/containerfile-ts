@@ -52,6 +52,7 @@ import {
   validatePortRange,
   type DockerPath,
 } from "./schemas/index.js";
+import { maskQuoted } from "./schemas/primitives.js";
 import {
   ValidationError,
   combineNonEmpty,
@@ -206,7 +207,7 @@ function validateChainStep(value: unknown, field: string): Result<string, Array<
     if (step.includes("\n")) {
       return err([validationError(field, "must be a single line", value)]);
     }
-    if (/(^|\s)#/.test(step)) {
+    if (/(^|[\s;&|()])#/.test(maskQuoted(step))) {
       return err([validationError(field, "must not contain a # comment", value)]);
     }
     if (/(?<!<)<<\s*$/.test(step)) {

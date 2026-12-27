@@ -213,7 +213,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 ```
 
-Each step is one line of shell. A step can't contain a `#` comment: the chain joins into one shell line, so the comment would swallow every later step. It can't contain a heredoc either; use `heredoc()` for that. Chains work on every builder; heredocs need BuildKit's Dockerfile frontend 1.4 or later.
+Each step is a complete command on one line. A step can't contain a `#` comment: the chain joins into one shell line, so the comment would swallow every later step. It can't contain a heredoc either; use `heredoc()` for that. A later step that contains `||`, `;`, or `&` renders inside shell braces, `{ ...; }`, so the chain still stops if an earlier step fails. Those steps need a POSIX shell such as `sh` or `bash`. Chains work on every builder; heredocs need BuildKit's Dockerfile frontend 1.4 or later.
 
 ### Heredocs
 

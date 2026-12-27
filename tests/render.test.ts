@@ -1,5 +1,6 @@
 // pattern: Imperative Shell
 
+import { spawnSync } from "node:child_process";
 import { describe, it, expect } from "vitest";
 import {
   chain,
@@ -89,5 +90,36 @@ describe("render() with chains", () => {
 
   it("renders a one-step chain on one line", () => {
     expect(renderOk(containerfile([run(chain(["npm ci"]))]))).toBe("RUN npm ci");
+  });
+
+  it.each([
+    ["||", "false || true", "{ false || true; }"],
+    [";", "true; true", "{ true; true; }"],
+    ["a trailing ;", "true;", "{ true; }"],
+    ["a trailing ; and a space", "true; ", "{ true; }"],
+    ["; and a trailing escaped ;", "true; echo \\;", "{ true; echo \\;; }"],
+    ["a trailing &", "true &", "{ true & }"],
+    ["an escaped > before &", "echo \\>&", "{ echo \\>& }"],
+  ])(
+    "groups a chain step with %s so the chain stops when an earlier step fails",
+    (_name, step, grouped) => {
+      const command = (steps: Parameters<typeof chain>[0]) =>
+        renderOk(containerfile([run(chain(steps))])).slice("RUN ".length);
+      const sh = (script: string) => spawnSync("sh", ["-c", script], { encoding: "utf8" });
+
+      expect(command(["a", step])).toBe(`a \\\n    && ${grouped}`);
+      expect(sh(command(["false", step, "echo ran"]))).toMatchObject({ status: 1, stdout: "" });
+      expect(sh(command(["true", step, "echo ran"])).stdout).toContain("ran\n");
+    },
+  );
+
+  it("never puts braces around the first chain step", () => {
+    expect(renderOk(containerfile([run(chain(["a || b", "c"]))]))).toBe("RUN a || b \\\n    && c");
+  });
+
+  it("renders a chain step unchanged with &&, a redirect, or a quoted operator", () => {
+    expect(
+      renderOk(containerfile([run(chain(["a && b", "c 2>&1 | d", "curl 'u?a=1&b=2'"]))])),
+    ).toBe("RUN a && b \\\n    && c 2>&1 | d \\\n    && curl 'u?a=1&b=2'");
   });
 });

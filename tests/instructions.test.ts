@@ -933,6 +933,8 @@ describe("chain()", () => {
     ["<< followed by a trailing space", "cat << "],
     ["comment at start", "# note"],
     ["comment after a word", "make # build"],
+    ["comment after ;", "echo a;# note"],
+    ["comment after a quoted word and &", "echo 'a'&# note"],
   ])("rejects a step with %s and names its index", (_name, step) => {
     const result = chain(["ok", step]);
     expect(result.isErr()).toBe(true);
@@ -943,6 +945,17 @@ describe("chain()", () => {
 
   it("accepts # inside a word", () => {
     expect(chain(["echo a#b", "curl https://example.com/#x"]).isOk()).toBe(true);
+  });
+
+  it.each([`sed -i 's|#Port 22|Port 22|' f`, `echo "a;#b"`, "grep '^ #' f", "echo a\\;#b"])(
+    "accepts # inside quotes or after an escaped operator: %s",
+    (step) => {
+      expect(chain([step]).isOk()).toBe(true);
+    },
+  );
+
+  it("rejects a ;# comment in a step that also has a quoted ;#", () => {
+    expect(chain(["echo ';#';# note"]).isErr()).toBe(true);
   });
 
   it("returns Err for an empty array from untyped callers", () => {

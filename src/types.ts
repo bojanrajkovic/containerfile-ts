@@ -105,6 +105,8 @@ export type Mount = BindMount | CacheMount | TmpfsMount | SecretMount | SshMount
  * RUN step1 \
  *     && step2
  * ```
+ *
+ * A step after the first that contains `||`, `;`, or `&` renders as `{ step; }`.
  */
 export type Chain = {
   readonly steps: NonEmptyArray<string>;

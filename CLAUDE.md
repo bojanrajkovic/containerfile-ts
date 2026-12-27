@@ -259,7 +259,7 @@ Rendering behavior:
 - Groups: each group, and each run of ungrouped instructions, is a block; blocks are joined with one blank line. A group's comment renders directly above its first instruction.
 - RUN with array uses exec form `["cmd", "arg"]`
 - RUN with mounts renders one `--mount=type=...` flag per mount before the command, heredoc interpreter included. Fields render in a fixed order per type, `mode` as four octal digits, and `readwrite`, `readonly`, and `required` as bare `rw`, `ro`, and `required`.
-- RUN with a chain renders `RUN step1 \` then `    && stepN` per later step
+- RUN with a chain renders `RUN step1 \` then `    && stepN` per later step. A later step that contains an unquoted `||`, `;`, or `&` renders as `{ step; }`, so the chain still stops if an earlier step fails
 - RUN with a heredoc renders `RUN [interpreter ]<<'DELIM'`, the lines, then `DELIM`
 - EXPOSE omits `/tcp` suffix (default protocol)
 - ENV, LABEL, and ARG values render in double quotes with `\` and `"` escaped. `$` is escaped too unless the value has `expand: true` (`QuotedValue`), so BuildKit stores the value exactly.

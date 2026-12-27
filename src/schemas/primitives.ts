@@ -263,6 +263,15 @@ export function validateNonEmptyString(
 export const HEREDOC_REDIRECT = /(?<!<)<<-?\s*[^<\s]/;
 
 /**
+ * Replace quoted strings and escaped characters in a line of shell with `_`, so a check for
+ * operators or comments sees only the ones the shell acts on. Doesn't track quotes nested in
+ * `"$(...)"`.
+ */
+export function maskQuoted(line: string): string {
+  return line.replace(/\\.|'[^']*'|"(?:\\.|[^"\\])*"/g, "_");
+}
+
+/**
  * Validate a shell-form command (RUN, CMD, ENTRYPOINT, HEALTHCHECK).
  *
  * Multi-line commands are allowed as `\` line continuations: every line except the last

@@ -40,12 +40,13 @@ export const PortSchema = Type.Unsafe<Port>(PortSchemaBase);
  *
  * Pattern breakdown:
  * - Optional registry: (hostname:port/ or hostname/)
- * - Image path: one or more path segments separated by /
+ * - Image path: one or more path segments separated by /. Within a segment, `.`, `_`, `__`,
+ *   or one or more `-` can separate runs of lowercase letters and digits.
  * - Optional tag: :tagname
  * - Optional digest: @algorithm:hash
  */
 const ImageNamePattern =
-  "^(?:(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?\\.)*[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?(?::[0-9]+)?/)?[a-z0-9]+(?:[._-][a-z0-9]+)*(?:/[a-z0-9]+(?:[._-][a-z0-9]+)*)*(?::[a-zA-Z0-9_][a-zA-Z0-9._-]{0,127})?(?:@[a-z0-9]+:[a-f0-9]+)?$";
+  "^(?:(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?\\.)*[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?(?::[0-9]+)?/)?[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*(?:/[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*)*(?::[a-zA-Z0-9_][a-zA-Z0-9._-]{0,127})?(?:@[a-z0-9]+:[a-f0-9]+)?$";
 
 const ImageNameSchemaBase = Type.String({
   minLength: 1,

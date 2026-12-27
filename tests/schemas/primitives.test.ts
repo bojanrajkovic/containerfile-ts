@@ -59,6 +59,20 @@ describe("validateImageName", () => {
     expect(validateImageName("alpine").isOk()).toBe(true);
   });
 
+  it.each(["my__app", "my--app", "a---b", "ghcr.io/my__org/my--app:1"])(
+    "accepts a double underscore or repeated dashes in a path: %s",
+    (image) => {
+      expect(validateImageName(image).isOk()).toBe(true);
+    },
+  );
+
+  it.each(["my___app", "my..app", "my._app", "my-_app", "my-", "_app"])(
+    "rejects other separators in a path: %s",
+    (image) => {
+      expect(validateImageName(image).isErr()).toBe(true);
+    },
+  );
+
   it("accepts images with tags", () => {
     expect(validateImageName("node:18").isOk()).toBe(true);
     expect(validateImageName("nginx:latest").isOk()).toBe(true);

@@ -3,7 +3,8 @@
 // rendered output means what the model says, instead of relying on hand-written rules.
 //
 // Each instruction carries the parser's view (args, flags, heredocs) and, where BuildKit
-// would expand variables, the typed command after expansion with an empty environment.
+// would expand variables, the typed command after expansion. The environment is empty,
+// except in a FROM image, where each variable expands to its own name.
 package main
 
 import (
@@ -47,6 +48,13 @@ type emptyEnv struct{}
 func (emptyEnv) Get(string) (string, bool) { return "", false }
 func (emptyEnv) Keys() []string            { return nil }
 
+// nameEnv sets every variable's value to the variable's name, so an expanded FROM image
+// shows which text BuildKit read as a variable.
+type nameEnv struct{}
+
+func (nameEnv) Get(name string) (string, bool) { return name, true }
+func (nameEnv) Keys() []string                 { return nil }
+
 func main() {
 	result, err := parser.Parse(os.Stdin)
 	if err != nil {
@@ -86,6 +94,11 @@ func main() {
 		if err == nil {
 			if e, ok := cmd.(instructions.SupportsSingleWordExpansion); ok {
 				err = e.Expand(expand)
+			}
+			// BuildKit expands a FROM image later, when it converts the stages, so
+			// this program expands the image itself.
+			if stage, ok := cmd.(*instructions.Stage); ok {
+				stage.BaseName, _, err = lex.ProcessWord(stage.BaseName, nameEnv{})
 			}
 		}
 		if err != nil {

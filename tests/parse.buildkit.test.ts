@@ -138,6 +138,9 @@ ENV A="x y" B='$z' C=a\ b D="a\"b\\c" E=\$F G="a\qb" H=a"b c"'d e'f I= J=""`,
     ],
     ["ARG names and defaults", 'FROM a\nARG A=1 B C="x y" D=\nARG E=$A'],
     ["ARG before FROM", "ARG V=20\nFROM node:${V}"],
+    ["a variable as the whole image", 'FROM ${A}\nFROM $A AS b\nFROM "${A}"'],
+    ["variables in part of the image", "FROM ${A}/b:1\nFROM a:${B}\nFROM a@${D}"],
+    ["image variables with modifiers", "FROM ${A:-b:1}\nFROM ${A%:*}\nFROM a${B:+-c}"],
     [
       "COPY in word, quoted, and JSON form",
       'FROM a\nCOPY a b /d/\nCOPY "a" \'c\'d /e\nCOPY ["f", "g", "/h/"]',
@@ -245,6 +248,33 @@ ENV A="x y" B='$z' C=a\ b D="a\"b\\c" E=\$F G="a\qb" H=a"b c"'d e'f I= J=""`,
       expect(compared).toBeGreaterThan(100);
     },
   );
+
+  it("reads any FROM image, quoted or not, the way BuildKit does", async () => {
+    const image = fc
+      .array(
+        fc.constantFrom("a", "/", ":", "*", '"', "'", "\\", "$A", "${A}", "${A:-b}", "${A%", "}"),
+        { minLength: 1, maxLength: 5 },
+      )
+      .map((parts) => parts.join(""));
+    let compared = 0;
+
+    await fc.assert(
+      fc.property(image, (text) => {
+        // A trailing backslash would continue the line.
+        if (text.endsWith("\\")) {
+          return;
+        }
+        parse(`FROM ${text}`).map((cf) => {
+          compared++;
+          expect(meaning(render(cf))).toEqual(meaning(`FROM ${text}`));
+        });
+      }),
+      { numRuns: 1000 },
+    );
+
+    // Check that parse() accepted enough images to compare.
+    expect(compared).toBeGreaterThan(50);
+  });
 
   it("finds the same instructions in any mix of continuations, comments, and blank lines", async () => {
     const line = fc.constantFrom(

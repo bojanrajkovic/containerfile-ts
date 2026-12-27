@@ -6,8 +6,9 @@ import { describe } from "vitest";
 
 /**
  * One instruction as BuildKit's parser sees it. `command` is the typed instruction (or
- * stage, for FROM) after variable expansion with an empty environment; its shape is
- * BuildKit's Go struct, so tests read only the fields they need.
+ * stage, for FROM) after variable expansion. The environment is empty, except in a FROM
+ * image, where each variable expands to its own name. `command` has the same fields as
+ * BuildKit's Go struct, so tests read only the ones they need.
  */
 export type ParsedInstruction = {
   readonly cmd: string;

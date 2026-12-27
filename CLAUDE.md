@@ -174,7 +174,7 @@ Instruction fields that hold a validated image, port, or path use branded types,
 
 ```typescript
 type Port = number & { readonly __brand: "Port" }; // Valid port 0-65535
-type ImageName = string & { readonly __brand: "ImageName" }; // Docker image name
+type ImageName = string & { readonly __brand: "ImageName" }; // Docker image name, which can contain variables
 type DockerPath = string & { readonly __brand: "DockerPath" }; // Non-empty, single-line path
 type PortRange = { readonly start: Port; readonly end: Port } & { readonly __brand: "PortRange" }; // start <= end
 ```
@@ -279,6 +279,7 @@ Rendering behavior:
 - **Stages:** each `FROM` after the first starts a stage, and comment lines directly above it go with it. One `FROM` gives `{ instructions }`, and more give `{ stages }` named by `AS` or `stage-<index>`.
 - **Groups:** a stage with two or more blank-line blocks becomes one `Group` per block with `comment: null`. One block stays plain.
 - **Words:** `splitWords()` honors `'` and `"`. BuildKit splits `VOLUME` on whitespace first, so it rejects a quoted word that contains a space, and `parse()` accepts it. `COPY` and `ADD` reject any path with whitespace, because `render()` writes paths unquoted.
+- **FROM image:** an image with a `$` can use only double quotes around the whole image. A backslash or any other quoting is an `arguments` error, because it can make the `$` literal (`'${BASE}'`).
 - **Flags:** `parse/flags.ts` `readFlags()` takes the flags before the first word (`splitFlags()`) and the names an instruction accepts: FROM `--platform`; COPY `--from --chown --chmod`; ADD `--chown --chmod`; HEALTHCHECK `--interval --timeout --start-period --start-interval --retries`; RUN `--mount`. Each flag must be `--name=value`, appear once, and have no quote or backslash in its value. Each bad flag is its own `flag` error. `--mount` may repeat, so `mapRun` reads each `--mount` flag on its own and any other flag as an error.
 - **Mounts:** `parse/mounts.ts` `parseMount()` reads one `--mount=` value as BuildKit does: comma-separated fields, keys and `type` in any case, `type` defaulting to `bind`, the aliases `src`, `dst`, `destination`, and `ro`, `rw`, `required` bare or `=true`/`=false` (strconv.ParseBool spellings). It checks each key against the keys the type takes, reads `mode` as octal, and leaves value checks (paths, ids, ranges) to the mount factory, whose errors come back as `mounts[i].field`. A mount has no quotes, because `readFlags` rejects them.
 - **Heredocs:** `source.ts` keeps a heredoc's body verbatim, since blank lines, `#` lines, and `\` mean nothing inside it. `mapRun` reads a start line of `[interpreter ]<<'NAME'` or `<<"NAME"`, takes the body up to a last line that is exactly `NAME`, and passes the lines to `heredoc()`, which derives the delimiter. `<<EOF`, `<<-EOF`, a second heredoc, text after the delimiter, a missing terminator, and an empty body are `heredoc` errors. COPY and ADD heredocs are errors too (`mapCopy`).
@@ -344,7 +345,7 @@ All factory functions validate inputs and return Results:
 
 - **Port numbers**: Must be integers 0-65535
 - **Port ranges**: Start must be <= end
-- **Image names**: Must match Docker registry format
+- **Image names**: Must match Docker registry format. Variables can appear anywhere, with any BuildKit modifier. `validateImageName()` replaces each variable with its default or a stand-in and checks the result, so the text around the variables and any default must be valid. Whitespace, quotes, and backslashes are errors in an image with a variable.
 - **Paths**: Must be non-empty strings
 - **Command arrays**: Must be non-empty with non-empty elements
 - **ENV, LABEL, and ARG keys**: Non-empty, with no whitespace, `=`, quotes, `\`, or `$`, and not starting with `--` (BuildKit reads that as a flag and drops the pair).

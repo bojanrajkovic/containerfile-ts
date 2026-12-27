@@ -12,7 +12,8 @@ import { ValidationError, validationError } from "../errors.js";
 export type Port = number & { readonly __brand: "Port" };
 
 /**
- * Valid Docker image name (registry/image:tag@digest format).
+ * Valid Docker image name (registry/image:tag@digest format). It may contain variables, such
+ * as `${BASE}` or `${REGISTRY}/app:1`.
  */
 export type ImageName = string & { readonly __brand: "ImageName" };
 
@@ -33,20 +34,18 @@ const PortSchemaBase = Type.Integer({
 export const PortSchema = Type.Unsafe<Port>(PortSchemaBase);
 
 /**
- * Schema for Docker image names.
+ * Schema for Docker image names, after `replaceImageVariables()`.
  * Supports: simple names (nginx), registry paths (ghcr.io/user/app),
- * tags (node:18), digests (nginx@sha256:abc...), and variable substitution (node:${VERSION}).
+ * tags (node:18), and digests (nginx@sha256:abc...).
  *
  * Pattern breakdown:
  * - Optional registry: (hostname:port/ or hostname/)
  * - Image path: one or more path segments separated by /
- * - Optional tag: :tagname (supports ${VARIABLE} syntax)
+ * - Optional tag: :tagname
  * - Optional digest: @algorithm:hash
- *
- * Note: Allows $ character for Docker/Buildkit variable substitution like ${VAR}
  */
 const ImageNamePattern =
-  "^(?:(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?\\.)*[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?(?::[0-9]+)?/)?[a-z0-9]+(?:[._-][a-z0-9]+)*(?:/[a-z0-9]+(?:[._-][a-z0-9]+)*)*(?::(?:[a-zA-Z0-9_][a-zA-Z0-9._${}\\-]{0,127}|\\$\\{[a-zA-Z_][a-zA-Z0-9_]*\\}(?:[a-zA-Z0-9._\\-${}-]*)?))?(?:@[a-z0-9]+:[a-f0-9]+)?$";
+  "^(?:(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?\\.)*[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?(?::[0-9]+)?/)?[a-z0-9]+(?:[._-][a-z0-9]+)*(?:/[a-z0-9]+(?:[._-][a-z0-9]+)*)*(?::[a-zA-Z0-9_][a-zA-Z0-9._-]{0,127})?(?:@[a-z0-9]+:[a-f0-9]+)?$";
 
 const ImageNameSchemaBase = Type.String({
   minLength: 1,
@@ -88,20 +87,76 @@ export function validatePort(
 }
 
 /**
- * Validate a value as an ImageName.
+ * A variable as BuildKit reads it: `$NAME`, or `${NAME}` with an optional modifier. The group
+ * holds the default of `${NAME:-word}` or `${NAME-word}`. It matches only a `${}` with no
+ * variable inside, so repeated replacement works from the innermost one out.
+ */
+const VARIABLE =
+  /\$(?:[a-zA-Z_]\w*|\{[a-zA-Z_]\w*(?::?-([^$}]*)|(?::?[+?]|[#%])[^$}]*|(?:\/\/|\/(?!\/))[^$}/]*\/[^$}]*)?\})/g;
+
+/**
+ * Replace the variables in an image name, so `validateImageName()` can check the text around
+ * them. A variable with a non-empty default becomes that default. Every other variable
+ * becomes `0`, or `sha256:0` when it is the whole digest, because `0` alone isn't a valid
+ * digest.
+ */
+function replaceImageVariables(
+  image: string,
+  field: string,
+): Result<string, Array<ValidationError>> {
+  if (!image.includes("$")) {
+    return ok(image);
+  }
+  // BuildKit splits FROM at whitespace, even inside `${}`.
+  if (/[\s"'\\]/.test(image)) {
+    return err([
+      validationError(
+        field,
+        "an image with a variable can't contain whitespace, quotes, or a backslash",
+        image,
+      ),
+    ]);
+  }
+
+  // A space marks an unknown value. The image has none of its own.
+  let text = image;
+  let previous;
+  do {
+    previous = text;
+    text = text.replace(VARIABLE, (_match, word?: string) => word || " ");
+  } while (text !== previous);
+
+  if (text.includes("$")) {
+    return err([
+      validationError(field, "has a `$` that doesn't start a valid variable like ${NAME}", image),
+    ]);
+  }
+  return ok(text.replace(/@ +$/, "@sha256:0").replace(/ +/g, "0"));
+}
+
+/**
+ * Validate a value as an ImageName. Variables can appear anywhere in it, with any modifier
+ * BuildKit supports. The text around the variables and any defaults must be valid.
  */
 export function validateImageName(
   value: unknown,
   field: string = "image",
 ): Result<ImageName, Array<ValidationError>> {
-  if (!CompiledImageNameValidator.Check(value)) {
-    const errors = [...Value.Errors(ImageNameSchema, value)];
-    if (errors.length === 0) {
-      return err([validationError(field, "invalid image name format", value)]);
+  const replaced: Result<unknown, Array<ValidationError>> = typeof value === "string"
+    ? replaceImageVariables(value, field)
+    : ok(value);
+  return replaced.andThen((name) => {
+    if (!CompiledImageNameValidator.Check(name)) {
+      const errors = [...Value.Errors(ImageNameSchema, name)];
+      if (errors.length === 0) {
+        return err([validationError(field, "invalid image name format", value)]);
+      }
+      return err(
+        errors.map((e) => validationError(field, e.message ?? "invalid image name", value)),
+      );
     }
-    return err(errors.map((e) => validationError(field, e.message ?? "invalid image name", value)));
-  }
-  return ok(value as ImageName);
+    return ok(value as ImageName);
+  });
 }
 
 /**

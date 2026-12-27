@@ -85,6 +85,74 @@ describe("validateImageName", () => {
     expect(validateImageName("has spaces").isErr()).toBe(true);
   });
 
+  it.each([
+    "${BASE}",
+    "$BASE",
+    "$BASE-slim",
+    "${REGISTRY}/app:1",
+    "${REGISTRY}nginx",
+    "registry.example.com:${PORT}/app",
+    "ghcr.io/${ORG}/app",
+    "node${SUFFIX}:18",
+    "node:$VERSION",
+    "node:${VERSION}-slim",
+    "node@${DIGEST}",
+    "node@sha256:${HASH}",
+  ])("accepts a variable anywhere: %s", (image) => {
+    expect(validateImageName(image)._unsafeUnwrap()).toBe(image);
+  });
+
+  it.each([
+    "${BASE:-node:18}",
+    "${BASE-node:18}",
+    "${BASE:-${OTHER}}",
+    "${REGISTRY:-}node:18",
+    "node:${VERSION:-18}",
+    "node@${DIGEST:-sha256:abc123}",
+    "${REGISTRY:-ghcr.io}/${REGISTRY}/app",
+    "node:18${SLIM:+-slim}",
+    "node:18${SLIM+-slim}",
+    "${BASE:?}",
+    "${BASE?unset}",
+    "${BASE#*/}",
+    "${BASE##*/}",
+    "${BASE%:*}",
+    "${BASE%%:*}",
+    "${BASE%%[0-9]*}",
+    "node:${VERSION%????}",
+    "node:${VERSION#${PREFIX}}",
+    "app:${BRANCH//[^a-z]/-}",
+    "${BASE/18/20}",
+    "${BASE//18/20}",
+  ])("accepts every BuildKit modifier: %s", (image) => {
+    expect(validateImageName(image)._unsafeUnwrap()).toBe(image);
+  });
+
+  it.each([
+    ["an unclosed brace", "${BASE"],
+    ["an unclosed brace after a tag", "node:18${"],
+    ["a stray closing brace", "node:18}"],
+    ["a stray dollar", "node:18$"],
+    ["an empty name", "${}"],
+    ["a variable name that starts with a digit", "node$1"],
+    ["an unknown modifier", "${BASE:=node}"],
+    ["a modifier with nothing after the colon", "${BASE:}"],
+    ["a replacement with no second slash", "${BASE/18}"],
+    ["bad text around a variable", "${REGISTRY}/App:1"],
+    ["a bad default", "${BASE:-Node:18}"],
+    ["a bad default of a variable used twice", "${REGISTRY:-BAD!}/${REGISTRY}/app"],
+    ["a variable inside a variable's name", "${BASE${OTHER}}"],
+    ["a space inside a variable", "${BASE:?must be set}"],
+    ["a line break inside a variable", "${BASE:?a\nRUN b}"],
+    ["quotes around a variable", "'${BASE}'"],
+    ["an escaped variable", "\\$BASE"],
+    ["a digest without an algorithm", "${BASE}@0"],
+  ])("rejects %s: %s", (_name, image) => {
+    expect(validateImageName(image, "image")._unsafeUnwrapErr()).toMatchObject([
+      { field: "image", value: image },
+    ]);
+  });
+
   it("includes field name in error", () => {
     const result = validateImageName("", "baseImage");
     expect(result.isErr()).toBe(true);

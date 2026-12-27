@@ -93,7 +93,8 @@ function validateDockerPathArray(
 /**
  * Create a FROM instruction.
  *
- * @param image - Docker image name (e.g., "node:18", "ghcr.io/user/app")
+ * @param image - Docker image name (e.g., "node:18", "ghcr.io/user/app"). It can contain
+ *   variables, such as "${BASE}" or "${REGISTRY:-ghcr.io}/app:1".
  * @param options - Optional settings (as, platform)
  * @returns Result with FromInstruction on success, ValidationError[] on failure
  *

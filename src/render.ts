@@ -127,16 +127,17 @@ function renderRun(instruction: RunInstruction): string {
 /**
  * Wraps a step after the first in `{ ...; }` if it contains `||`, `;`, or `&`. Without the
  * braces, those operators would let the chain continue after an earlier step fails. Braces run
- * the step in the current shell, so later steps see its `cd` and variable changes; `( ... )`
- * would run it in a subshell.
+ * the step in the current shell, so the step's `cd` and variable changes apply to later steps.
+ * `( ... )` would run the step in a subshell.
  */
 function renderChainStep(step: string, index: number): string {
-  const masked = maskQuoted(step);
-  if (index === 0 || !/;|\|\||(?<![&<>])&(?!&)/.test(masked)) {
+  if (index === 0 || !/;|\|\||(?<![&<>])&(?!&)/.test(maskQuoted(step))) {
     return step;
   }
-  const terminator = /[;&]\s*$/.test(masked) ? "" : ";";
-  return `{ ${step.trimEnd()}${terminator} }`;
+  const body = step.trimEnd();
+  // An escaped `;`, as in `find -exec ... \;`, doesn't end the command.
+  const terminator = /(?<!\\)(?:\\\\)*[;&]$/.test(body) ? "" : ";";
+  return `{ ${body}${terminator} }`;
 }
 
 function renderCopy(instruction: CopyInstruction): string {

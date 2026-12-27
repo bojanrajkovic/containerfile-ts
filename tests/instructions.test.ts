@@ -947,7 +947,7 @@ describe("chain()", () => {
     expect(chain(["echo a#b", "curl https://example.com/#x"]).isOk()).toBe(true);
   });
 
-  it.each([`sed -i 's|#Port 22|Port 22|' f`, `echo "a;#b"`, "grep '^ #' f", "echo a\\;#b"])(
+  it.each([`sed -i 's|#Port 22|Port 22|' f`, `echo "a;#b"`, "echo a\\;#b"])(
     "accepts # inside quotes or after an escaped operator: %s",
     (step) => {
       expect(chain([step]).isOk()).toBe(true);

@@ -99,9 +99,14 @@ describe("render() with chains", () => {
     ["a trailing ; and a space", "true; ", "{ true; }"],
     ["; and a trailing escaped ;", "true; echo \\;", "{ true; echo \\;; }"],
     ["a trailing &", "true &", "{ true & }"],
+    [
+      "|| after nested quotes",
+      `echo "$(echo "it's")" || echo 'x'`,
+      `{ echo "$(echo "it's")" || echo 'x'; }`,
+    ],
     ["an escaped > before &", "echo \\>&", "{ echo \\>& }"],
   ])(
-    "groups a chain step with %s so the chain stops when an earlier step fails",
+    "puts braces around a chain step with %s so the chain stops when an earlier step fails",
     (_name, step, grouped) => {
       const command = (steps: Parameters<typeof chain>[0]) =>
         renderOk(containerfile([run(chain(steps))])).slice("RUN ".length);
@@ -117,7 +122,7 @@ describe("render() with chains", () => {
     expect(renderOk(containerfile([run(chain(["a || b", "c"]))]))).toBe("RUN a || b \\\n    && c");
   });
 
-  it("renders a chain step unchanged with &&, a redirect, or a quoted operator", () => {
+  it("leaves a chain step with &&, a redirect, or a quoted operator unchanged", () => {
     expect(
       renderOk(containerfile([run(chain(["a && b", "c 2>&1 | d", "curl 'u?a=1&b=2'"]))])),
     ).toBe("RUN a && b \\\n    && c 2>&1 | d \\\n    && curl 'u?a=1&b=2'");

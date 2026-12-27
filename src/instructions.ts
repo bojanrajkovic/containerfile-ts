@@ -207,7 +207,7 @@ function validateChainStep(value: unknown, field: string): Result<string, Array<
     if (step.includes("\n")) {
       return err([validationError(field, "must be a single line", value)]);
     }
-    if (/(^|[\s;&|()])#/.test(maskQuoted(step))) {
+    if (/(^|\s)#/.test(step) || /[;&|()]#/.test(maskQuoted(step))) {
       return err([validationError(field, "must not contain a # comment", value)]);
     }
     if (/(?<!<)<<\s*$/.test(step)) {
@@ -221,8 +221,9 @@ function validateChainStep(value: unknown, field: string): Result<string, Array<
  * Create a chain of shell commands for `run()` that stops at the first failing step.
  *
  * Renders as `RUN step1 \` with each later step on its own line as `    && stepN`. Works on
- * every builder, unlike `heredoc()`. Each step is one line of shell with no `#` comment
- * or heredoc.
+ * every builder, unlike `heredoc()`. Each step must be a complete command on one line, with no
+ * `#` comment or heredoc. A step after the first that contains `||`, `;`, or `&` renders as
+ * `{ step; }`, which needs a POSIX shell.
  *
  * @param steps - Shell commands, run in order
  * @returns Result with Chain on success, ValidationError[] on failure

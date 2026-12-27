@@ -109,6 +109,9 @@ describeWithBuildKit("BuildKit parses rendered output as modeled", () => {
           // BuildKit joins each continuation onto the next line and trims the ends.
           const chainText = text.slice("FROM alpine\nRUN ".length, -"\nRUN true".length);
           expect(cmdLine).toEqual([chainText.replaceAll("\\\n", "").trim()]);
+          for (const step of validated.steps) {
+            expect(chainText).toContain(step.trimEnd());
+          }
         });
       }),
       { numRuns: 200 },

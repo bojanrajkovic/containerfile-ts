@@ -16,8 +16,8 @@ import {
 const singleLine = (s: string) => !LINE_BREAK.test(s) && !LINE_CONTINUATION.test(s);
 
 describe("validatePort property tests", () => {
-  it("accepts all valid port numbers (0-65535)", () => {
-    fc.assert(
+  it("accepts all valid port numbers (0-65535)", async () => {
+    await fc.assert(
       fc.property(fc.integer({ min: 0, max: 65535 }), (port) => {
         const result = validatePort(port);
         expect(result.isOk()).toBe(true);
@@ -28,8 +28,8 @@ describe("validatePort property tests", () => {
     );
   });
 
-  it("rejects all integers below 0", () => {
-    fc.assert(
+  it("rejects all integers below 0", async () => {
+    await fc.assert(
       fc.property(fc.integer({ min: -1000000, max: -1 }), (port) => {
         const result = validatePort(port);
         expect(result.isErr()).toBe(true);
@@ -37,8 +37,8 @@ describe("validatePort property tests", () => {
     );
   });
 
-  it("rejects all integers above 65535", () => {
-    fc.assert(
+  it("rejects all integers above 65535", async () => {
+    await fc.assert(
       fc.property(fc.integer({ min: 65536, max: 1000000 }), (port) => {
         const result = validatePort(port);
         expect(result.isErr()).toBe(true);
@@ -46,8 +46,8 @@ describe("validatePort property tests", () => {
     );
   });
 
-  it("rejects all non-integer numbers", () => {
-    fc.assert(
+  it("rejects all non-integer numbers", async () => {
+    await fc.assert(
       fc.property(fc.double({ noInteger: true, min: 0, max: 65535 }), (port) => {
         const result = validatePort(port);
         expect(result.isErr()).toBe(true);
@@ -55,8 +55,8 @@ describe("validatePort property tests", () => {
     );
   });
 
-  it("rejects all non-number values", () => {
-    fc.assert(
+  it("rejects all non-number values", async () => {
+    await fc.assert(
       fc.property(fc.oneof(fc.string(), fc.boolean(), fc.object(), fc.constant(null)), (value) => {
         const result = validatePort(value);
         expect(result.isErr()).toBe(true);
@@ -66,8 +66,8 @@ describe("validatePort property tests", () => {
 });
 
 describe("validatePortRange property tests", () => {
-  it("accepts all valid ranges where start <= end", () => {
-    fc.assert(
+  it("accepts all valid ranges where start <= end", async () => {
+    await fc.assert(
       fc.property(
         fc.integer({ min: 0, max: 65535 }),
         fc.integer({ min: 0, max: 65535 }),
@@ -85,8 +85,8 @@ describe("validatePortRange property tests", () => {
     );
   });
 
-  it("rejects all ranges where start > end (with valid ports)", () => {
-    fc.assert(
+  it("rejects all ranges where start > end (with valid ports)", async () => {
+    await fc.assert(
       fc.property(
         fc.integer({ min: 1, max: 65535 }),
         fc.integer({ min: 0, max: 65534 }),
@@ -103,8 +103,8 @@ describe("validatePortRange property tests", () => {
     );
   });
 
-  it("collects errors from both invalid start and end", () => {
-    fc.assert(
+  it("collects errors from both invalid start and end", async () => {
+    await fc.assert(
       fc.property(
         fc.integer({ min: -1000, max: -1 }),
         fc.integer({ min: 65536, max: 100000 }),
@@ -122,8 +122,8 @@ describe("validatePortRange property tests", () => {
 });
 
 describe("validateNonEmptyString property tests", () => {
-  it("accepts all non-empty single-line strings", () => {
-    fc.assert(
+  it("accepts all non-empty single-line strings", async () => {
+    await fc.assert(
       fc.property(fc.string({ minLength: 1 }).filter(singleLine), (str) => {
         const result = validateNonEmptyString(str);
         expect(result.isOk()).toBe(true);
@@ -139,8 +139,8 @@ describe("validateNonEmptyString property tests", () => {
     expect(result.isErr()).toBe(true);
   });
 
-  it("rejects all non-string values", () => {
-    fc.assert(
+  it("rejects all non-string values", async () => {
+    await fc.assert(
       fc.property(
         fc.oneof(
           fc.integer(),
@@ -160,8 +160,8 @@ describe("validateNonEmptyString property tests", () => {
 });
 
 describe("validateDockerPath property tests", () => {
-  it("accepts all non-empty single-line strings as paths", () => {
-    fc.assert(
+  it("accepts all non-empty single-line strings as paths", async () => {
+    await fc.assert(
       fc.property(fc.string({ minLength: 1 }).filter(singleLine), (path) => {
         const result = validateDockerPath(path);
         expect(result.isOk()).toBe(true);
@@ -186,8 +186,8 @@ describe("validateImageName property tests", () => {
     .string({ minLength: 1, maxLength: 20 })
     .filter((s) => /^[a-zA-Z0-9_][a-zA-Z0-9._-]*$/.test(s)); // Valid tag characters
 
-  it("accepts simple image names", () => {
-    fc.assert(
+  it("accepts simple image names", async () => {
+    await fc.assert(
       fc.property(simpleImageName, (name) => {
         const result = validateImageName(name);
         expect(result.isOk()).toBe(true);
@@ -195,8 +195,8 @@ describe("validateImageName property tests", () => {
     );
   });
 
-  it("accepts image names with tags", () => {
-    fc.assert(
+  it("accepts image names with tags", async () => {
+    await fc.assert(
       fc.property(simpleImageName, validTag, (name, tag) => {
         const result = validateImageName(`${name}:${tag}`);
         expect(result.isOk()).toBe(true);
@@ -209,9 +209,9 @@ describe("validateImageName property tests", () => {
     expect(result.isErr()).toBe(true);
   });
 
-  it("rejects strings with uppercase in image name part", () => {
+  it("rejects strings with uppercase in image name part", async () => {
     // Image names (not tags) must be lowercase
-    fc.assert(
+    await fc.assert(
       fc.property(
         fc.string({ minLength: 1, maxLength: 10 }).filter((s) => /^[A-Z]+$/.test(s)),
         (upperName) => {
@@ -222,8 +222,8 @@ describe("validateImageName property tests", () => {
     );
   });
 
-  it("rejects strings with spaces", () => {
-    fc.assert(
+  it("rejects strings with spaces", async () => {
+    await fc.assert(
       fc.property(
         fc.tuple(simpleImageName, simpleImageName).map(([a, b]) => `${a} ${b}`),
         (nameWithSpace) => {

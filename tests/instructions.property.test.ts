@@ -35,12 +35,12 @@ const validPort = fc.integer({ min: 0, max: 65535 });
 // Generator for non-empty strings
 const nonEmptyString = fc.string({ minLength: 1, maxLength: 50 }).filter(singleLine);
 
-// Generator for valid ENV, LABEL, and ARG keys
-const envKey = nonEmptyString.filter((s) => !KEY_UNSAFE_CHARACTER.test(s));
+// Generator for valid ENV, LABEL, and ARG keys. BuildKit reads one that starts with `--` as a flag.
+const envKey = nonEmptyString.filter((s) => !KEY_UNSAFE_CHARACTER.test(s) && !s.startsWith("--"));
 
 describe("Factory function roundtrip properties", () => {
-  it("from() with valid image produces renderable FROM instruction", () => {
-    fc.assert(
+  it("from() with valid image produces renderable FROM instruction", async () => {
+    await fc.assert(
       fc.property(validImageName, (image) => {
         const result = from(image);
         expect(result.isOk()).toBe(true);
@@ -57,8 +57,8 @@ describe("Factory function roundtrip properties", () => {
     );
   });
 
-  it("workdir() with valid path produces renderable WORKDIR instruction", () => {
-    fc.assert(
+  it("workdir() with valid path produces renderable WORKDIR instruction", async () => {
+    await fc.assert(
       fc.property(validPath, (path) => {
         const result = workdir(path);
         expect(result.isOk()).toBe(true);
@@ -70,8 +70,8 @@ describe("Factory function roundtrip properties", () => {
     );
   });
 
-  it("env() with valid key produces renderable ENV instruction", () => {
-    fc.assert(
+  it("env() with valid key produces renderable ENV instruction", async () => {
+    await fc.assert(
       fc.property(envKey, fc.string().filter(singleLine), (key, value) => {
         const result = env(key, value);
         expect(result.isOk()).toBe(true);
@@ -84,8 +84,8 @@ describe("Factory function roundtrip properties", () => {
     );
   });
 
-  it("expose() with valid port produces renderable EXPOSE instruction", () => {
-    fc.assert(
+  it("expose() with valid port produces renderable EXPOSE instruction", async () => {
+    await fc.assert(
       fc.property(validPort, (port) => {
         const result = expose(port);
         expect(result.isOk()).toBe(true);
@@ -97,8 +97,8 @@ describe("Factory function roundtrip properties", () => {
     );
   });
 
-  it("expose() with valid range produces renderable EXPOSE instruction", () => {
-    fc.assert(
+  it("expose() with valid range produces renderable EXPOSE instruction", async () => {
+    await fc.assert(
       fc.property(validPort, validPort, (a, b) => {
         const start = Math.min(a, b);
         const end = Math.max(a, b);
@@ -117,8 +117,8 @@ describe("user() properties", () => {
     .string({ minLength: 1, maxLength: 20 })
     .filter((s) => !/[\s:]/.test(s) && singleLine(s));
 
-  it("renders user and group so they split back apart on ':'", () => {
-    fc.assert(
+  it("renders user and group so they split back apart on ':'", async () => {
+    await fc.assert(
       fc.property(userPart, fc.option(userPart, { nil: undefined }), (u, g) => {
         const instruction = user(u, g)._unsafeUnwrap();
         const line = render({ instructions: [instruction] });
@@ -127,8 +127,8 @@ describe("user() properties", () => {
     );
   });
 
-  it("rejects any user containing whitespace or ':'", () => {
-    fc.assert(
+  it("rejects any user containing whitespace or ':'", async () => {
+    await fc.assert(
       fc.property(userPart, fc.constantFrom(":", " ", "\t"), userPart, (a, sep, b) => {
         expect(user(a + sep + b).isErr()).toBe(true);
       }),
@@ -137,8 +137,8 @@ describe("user() properties", () => {
 });
 
 describe("Error collection properties", () => {
-  it("containerfile collects all errors from multiple invalid instructions", () => {
-    fc.assert(
+  it("containerfile collects all errors from multiple invalid instructions", async () => {
+    await fc.assert(
       fc.property(fc.integer({ min: 2, max: 5 }), (count) => {
         // Create 'count' invalid from instructions (empty image)
         const rest = Array.from({ length: count - 1 }, () => from(""));
@@ -161,8 +161,8 @@ describe("line safety properties", () => {
     maxLength: 12,
   });
 
-  it("an accepted env() always renders as one line that doesn't continue", () => {
-    fc.assert(
+  it("an accepted env() always renders as one line that doesn't continue", async () => {
+    await fc.assert(
       fc.property(lineHostile, lineHostile, (key, value) => {
         env(key, value).map((instruction) => {
           const rendered = render({ instructions: [instruction] });
@@ -173,8 +173,8 @@ describe("line safety properties", () => {
     );
   });
 
-  it("an accepted shell-form run() ends its continuation on a command line", () => {
-    fc.assert(
+  it("an accepted shell-form run() ends its continuation on a command line", async () => {
+    await fc.assert(
       fc.property(lineHostile, (command) => {
         run(command).map((instruction) => {
           const rendered = render({ instructions: [instruction] });
@@ -196,8 +196,8 @@ describe("line safety properties", () => {
 describe("heredoc() properties", () => {
   const scriptLine = fc.string({ maxLength: 20 }).filter((s) => !LINE_BREAK.test(s));
 
-  it("the delimiter never matches a script line, so the heredoc can't end early", () => {
-    fc.assert(
+  it("the delimiter never matches a script line, so the heredoc can't end early", async () => {
+    await fc.assert(
       fc.property(fc.array(scriptLine, { minLength: 1, maxLength: 8 }), (lines) => {
         const [first, ...rest] = lines;
         const script = heredoc([first ?? "", ...rest])._unsafeUnwrap();

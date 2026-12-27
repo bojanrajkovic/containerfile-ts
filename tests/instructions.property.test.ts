@@ -35,7 +35,8 @@ const validPort = fc.integer({ min: 0, max: 65535 });
 // Generator for non-empty strings
 const nonEmptyString = fc.string({ minLength: 1, maxLength: 50 }).filter(singleLine);
 
-// Generator for valid ENV, LABEL, and ARG keys. BuildKit reads one that starts with `--` as a flag.
+// Generates valid ENV, LABEL, and ARG keys. It excludes keys that start with `--`, because
+// BuildKit reads them as flags.
 const envKey = nonEmptyString.filter((s) => !KEY_UNSAFE_CHARACTER.test(s) && !s.startsWith("--"));
 
 describe("Factory function roundtrip properties", () => {

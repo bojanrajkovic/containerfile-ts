@@ -2,7 +2,7 @@
 
 import { DockerfileSyntaxError, parseDockerfileAst } from "@e2b/dockerfile-utils";
 import type { HeredocStart } from "../heredocs.js";
-import { LINE_CONTINUATION } from "../schemas/primitives.js";
+import { LINE_CONTINUATION, trimLeadingSpace } from "../schemas/primitives.js";
 import type { NonEmptyArray } from "../types.js";
 
 /** A heredoc in an instruction. `lines` is its body as written, including leading tabs. */
@@ -51,7 +51,7 @@ export function joinContinuations(text: string): string {
 }
 
 function commentText(line: string): string {
-  const text = line.trim().slice(1);
+  const text = trimLeadingSpace(line).slice(1);
   return (text.startsWith(" ") ? text.slice(1) : text).trimEnd();
 }
 
@@ -67,7 +67,8 @@ type Located = {
 /** Find the last line of the instruction that starts at `start`, excluding any heredoc body. */
 function lastLine(lines: ReadonlyArray<string>, start: number): number {
   const end = lines.findIndex(
-    (line, i) => i >= start && !/^\s*(#|$)/.test(line) && !LINE_CONTINUATION.test(line),
+    (line, i) =>
+      i >= start && !/^(#|$)/.test(trimLeadingSpace(line)) && !LINE_CONTINUATION.test(line),
   );
   return end === -1 ? lines.length - 1 : end;
 }
@@ -150,7 +151,8 @@ function readEscape(lines: ReadonlyArray<string>): Source["escape"] {
  * @param text - Dockerfile text with `\n` line endings
  */
 export function readSource(text: string): Source {
-  const lines = text.split("\n");
+  // BuildKit skips a byte order mark at the start of the file.
+  const lines = text.replace(/^\uFEFF/, "").split("\n");
   const instructions = new Map(
     locate(lines).map((instruction) => [instruction.start, instruction]),
   );
@@ -175,13 +177,13 @@ export function readSource(text: string): Source {
       const end = instruction.end;
       // A heredoc body is text: blank lines, `#` lines, and `\` endings mean nothing in it.
       const { bodyStart, heredocs } = instruction;
-      const kept = [line.trimStart()];
+      const kept = [trimLeadingSpace(line)];
       for (let j = i + 1; j < bodyStart; j++) {
         const next = lines[j] ?? "";
-        if (next.trim() === "") {
+        if (trimLeadingSpace(next) === "") {
           continue;
         }
-        if (next.trim().startsWith("#")) {
+        if (trimLeadingSpace(next).startsWith("#")) {
           // BuildKit drops a comment inside a continued instruction. Keep its text above the instruction.
           entries.push({ kind: "comment", line: j + 1, block, lines: [commentText(next)] });
           continue;
@@ -204,9 +206,9 @@ export function readSource(text: string): Source {
         heredocs,
       });
       i = end;
-    } else if (line.trim() === "") {
+    } else if (trimLeadingSpace(line) === "") {
       afterBlank = true;
-    } else if (line.trim().startsWith("#") && i + 1 !== escape?.line) {
+    } else if (trimLeadingSpace(line).startsWith("#") && i + 1 !== escape?.line) {
       enter();
       const previous = entries.at(-1);
       if (

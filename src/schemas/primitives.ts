@@ -202,6 +202,15 @@ function validateSingleLine<T extends string>(
 }
 
 /**
+ * Strip the leading characters that BuildKit treats as whitespace. BuildKit uses Go's
+ * `unicode.IsSpace`, which counts U+0085 as whitespace and U+FEFF as text. JavaScript's `\s` and
+ * `trimStart()` treat U+FEFF as whitespace and U+0085 as text.
+ */
+export function trimLeadingSpace(text: string): string {
+  return text.replace(/^(?:[^\S\uFEFF]|\u0085)+/, "");
+}
+
+/**
  * Return an error for text that starts with `--`. BuildKit skips whitespace at the start of an
  * instruction's text, then reads words as flags until it reaches one that doesn't start with
  * `--`.
@@ -214,7 +223,7 @@ export function rejectFlag<T extends string>(
   field: string,
   text: string = value,
 ): Result<T, Array<ValidationError>> {
-  return /^[\s\u0085]*--/.test(text)
+  return trimLeadingSpace(text).startsWith("--")
     ? err([validationError(field, "must not start with --, which BuildKit reads as a flag", value)])
     : ok(value);
 }
@@ -360,7 +369,7 @@ export function joinShellLines(command: string): string {
   const lines = command.split("\n");
   return lines
     .map((line, i) => (i < lines.length - 1 ? line.replace(CONTINUATION_MARKER, "") : line))
-    .filter((line, i) => i === 0 || !line.trimStart().startsWith("#"))
+    .filter((line, i) => i === 0 || !trimLeadingSpace(line).startsWith("#"))
     .join("");
 }
 
@@ -390,7 +399,8 @@ export function validateShellCommand(
         validationError(field, "line breaks must follow a `\\` line continuation", value),
       ]);
     }
-    if (LINE_CONTINUATION.test(last) || last.trim() === "" || last.trimStart().startsWith("#")) {
+    const lastText = trimLeadingSpace(last);
+    if (LINE_CONTINUATION.test(last) || lastText === "" || lastText.startsWith("#")) {
       return err([
         validationError(field, "last line must be a command, not empty, a comment, or `\\`", value),
       ]);

@@ -149,6 +149,10 @@ ENV A="x y" B='$z' C=a\ b D="a\"b\\c" E=\$F G="a\qb" H=a"b c"'d e'f I= J=""`,
       "COPY and ADD flags",
       "FROM a AS b\nCOPY --from=b --chown=1:2 --chmod=755 x /d\nADD --chown=app:app --chmod=644 u /d/",
     ],
+    [
+      "COPY and ADD paths with spaces, in JSON form",
+      'FROM a\nCOPY --chown=1:2 ["a b", "c", "/d d/"]\nADD ["a b", "/d/"]',
+    ],
     ["a flag-like word after the first path", "FROM a\nCOPY a --chown=1:2 /d"],
     [
       "FROM with a platform",

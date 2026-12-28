@@ -157,6 +157,24 @@ describeWithBuildKit("BuildKit parses rendered output as modeled", () => {
     expect(accepted).toBeGreaterThan(100);
   });
 
+  it("COPY and ADD paths with whitespace reach BuildKit unchanged", async () => {
+    const path = fc
+      .string({ unit: fc.constantFrom("a", "/", ".", "[", "]", ",", " ", "\t"), minLength: 1 })
+      .filter((s) => s.trim() !== "");
+    await fc.assert(
+      fc.property(
+        fc.constantFrom(copy, add),
+        fc.array(path, { minLength: 1 }),
+        path,
+        (make, src, dest) => {
+          const parsed = parseWithBuildKit(render(build([from("alpine"), make(src, dest)])));
+          expect(parsed.instructions[1]?.args).toEqual([...src, dest]);
+        },
+      ),
+      { numRuns: 200 },
+    );
+  });
+
   it("a heredoc script reaches BuildKit unchanged and unexpanded", async () => {
     const scriptLine = fc.string({ maxLength: 16 }).filter((s) => !LINE_BREAK.test(s));
     await fc.assert(

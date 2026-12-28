@@ -259,9 +259,12 @@ function mapCopy(keyword: "COPY" | "ADD", { raw, joined }: Args): Mapped {
     if (dest === undefined || sources.length === 0) {
       return argumentsError(`${keyword} takes at least one source and a destination`, joined);
     }
-    // render() writes paths unquoted, so one with whitespace would read back as several.
-    if (split.words.some((word) => /\s/.test(word))) {
-      return argumentsError(`${keyword} paths with whitespace aren't supported`, joined);
+    // Unless the paths are in JSON form, BuildKit splits them at whitespace, even inside quotes.
+    if (json === null && split.words.some((word) => /\s/.test(word))) {
+      return argumentsError(
+        `${keyword} paths with whitespace need JSON form: ${keyword} ["a b", "/dest"]`,
+        joined,
+      );
     }
     const options = { chown: values["--chown"], chmod: values["--chmod"] };
     return one(

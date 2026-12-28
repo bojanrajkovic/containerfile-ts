@@ -155,6 +155,11 @@ describe("parse() COPY and ADD", () => {
     expect(after("COPY [a] /d")).toMatchObject([{ src: ["[a]"], dest: "/d" }]);
   });
 
+  it("reads a JSON-form path that contains a space", () => {
+    expect(after('COPY ["a b", "/d d/"]')).toMatchObject([{ src: ["a b"], dest: "/d d/" }]);
+    expect(after('ADD ["a b", "c", "/d/"]')).toMatchObject([{ src: ["a b", "c"], dest: "/d/" }]);
+  });
+
   it("reads every COPY flag", () => {
     expect(after("COPY --from=build --chown=1:2 --chmod=755 a /d")).toMatchObject([
       { from: "build", chown: "1:2", chmod: "755", src: ["a"], dest: "/d" },
@@ -291,17 +296,12 @@ describe("parse() errors for values and flags", () => {
     [
       "a COPY path with a space, quoted",
       'FROM a\nCOPY "a b" /d',
-      { line: 2, field: "arguments", message: "whitespace" },
+      { line: 2, field: "arguments", message: "JSON form" },
     ],
     [
-      "a COPY path with a space, in JSON form",
-      'FROM a\nCOPY ["a", "/d d/"]',
-      { line: 2, field: "arguments", message: "whitespace" },
-    ],
-    [
-      "an ADD path with a space",
-      'FROM a\nADD ["a b", "/d"]',
-      { line: 2, field: "arguments", message: "whitespace" },
+      "an ADD path with a space, quoted",
+      'FROM a\nADD "a b" /d',
+      { line: 2, field: "arguments", message: "JSON form" },
     ],
     ["ADD with no words", "FROM a\nADD", { line: 2, field: "arguments", message: "ADD takes" }],
     [

@@ -929,6 +929,8 @@ describe("chain()", () => {
     ["continuation", "a \\\nb"],
     ["trailing backslash", "a \\"],
     ["heredoc", "cat <<EOF"],
+    ["trailing <<", "cat <<"],
+    ["<< followed by a trailing space", "cat << "],
     ["comment at start", "# note"],
     ["comment after a word", "make # build"],
   ])("rejects a step with %s and names its index", (_name, step) => {

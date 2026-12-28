@@ -198,7 +198,8 @@ export function run(
 /**
  * Validate one chain step: a single line of shell that the chain can join safely.
  * `#` at the start of a word would make the shell treat this and every later step as a
- * comment, so they would silently never run.
+ * comment and skip them without an error. A trailing `<<` would make BuildKit read the
+ * start of the next step as a heredoc delimiter.
  */
 function validateChainStep(value: unknown, field: string): Result<string, Array<ValidationError>> {
   return validateShellCommand(value, field).andThen((step) => {
@@ -208,6 +209,9 @@ function validateChainStep(value: unknown, field: string): Result<string, Array<
     if (/(^|\s)#/.test(step)) {
       return err([validationError(field, "must not contain a # comment", value)]);
     }
+    if (/(?<!<)<<\s*$/.test(step)) {
+      return err([validationError(field, "must not end with a heredoc redirect (`<<`)", value)]);
+    }
     return ok(step);
   });
 }
@@ -216,7 +220,8 @@ function validateChainStep(value: unknown, field: string): Result<string, Array<
  * Create a chain of shell commands for `run()` that stops at the first failing step.
  *
  * Renders as `RUN step1 \` with each later step on its own line as `    && stepN`. Works on
- * every builder, unlike `heredoc()`. Each step is one line of shell with no `#` comment.
+ * every builder, unlike `heredoc()`. Each step is one line of shell with no `#` comment
+ * or heredoc.
  *
  * @param steps - Shell commands, run in order
  * @returns Result with Chain on success, ValidationError[] on failure

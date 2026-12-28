@@ -125,6 +125,64 @@ describe("ENV, LABEL, and ARG keys", () => {
   });
 });
 
+describe("values that contain dashes", () => {
+  it.each([
+    ["run", "command", run("--network=none true")],
+    ["run, after a continuation", "command", run("\\\n --network=none true")],
+    ["run, after a comment line", "command", run("\\\n# note \\\n--network=none true")],
+    ["run, split by a continuation", "command", run("-\\\n-network=none true")],
+    ["chain", "steps[0]", chain(["--network=none true", "b"])],
+    ["heredoc", "interpreter", heredoc(["a"], { interpreter: "--network=none sh" })],
+    ["cmd", "command", cmd(" --x")],
+    ["entrypoint", "command", entrypoint("--x")],
+    ["workdir", "path", workdir("--x")],
+    ["user", "user", user("--x")],
+    ["copy", "src[0]", copy("--link", "/d")],
+    ["add", "src[0]", add(["--link", "a"], "/d")],
+  ])("rejects a value that BuildKit reads as a flag: %s", (_name, field, result) => {
+    const errors: ReadonlyArray<ValidationError> = result._unsafeUnwrapErr();
+
+    expect(errors).toHaveLength(1);
+    expect(errors[0]?.field).toBe(field);
+    expect(errors[0]?.message).toContain("--");
+  });
+
+  it.each([
+    ["exec-form run", run(["--x"])],
+    ["exec-form cmd", cmd(["--x"])],
+    ["exec-form entrypoint", entrypoint(["--x"])],
+    ["a later chain step", chain(["a", "--x"])],
+    ["a later copy source", copy(["a", "--x"], "/d")],
+    ["a copy destination", copy("a", "--x")],
+    ["a user's group", user("a", "--x")],
+    ["a healthcheck command", healthcheck("--x")],
+    ["a volume", volume("--x")],
+    ["a single dash", run("-x")],
+    ["a -- later in the command", run("npm test -- --watch")],
+  ])("accepts a value that BuildKit doesn't read as a flag: %s", (_name, result) => {
+    expect(result.isOk()).toBe(true);
+  });
+});
+
+describe("options that render as flags", () => {
+  it.each([
+    ["platform", from("a", { platform: "linux --x" })],
+    ["from", copy("a", "/d", { from: "b --link" })],
+    ["chown", copy("a", "/d", { chown: "1 --link" })],
+    ["chmod", add("a", "/d", { chmod: "755\t--link" })],
+  ])("reject whitespace, which would start another flag: %s", (field, result) => {
+    const errors: ReadonlyArray<ValidationError> = result._unsafeUnwrapErr();
+
+    expect(errors.map((e) => e.field)).toEqual([field]);
+  });
+
+  it("copy() reports a flag and an invalid source together", () => {
+    const errors = copy(["--x", ""], "/d")._unsafeUnwrapErr();
+
+    expect(errors.map((e) => e.field).sort()).toEqual(["src[0]", "src[1]"]);
+  });
+});
+
 describe("env()", () => {
   it("returns Ok for valid key-value", () => {
     const result = env("NODE_ENV", "production");

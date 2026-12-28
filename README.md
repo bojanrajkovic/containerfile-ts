@@ -318,6 +318,10 @@ run("apt-get update && \\\n    apt-get install -y curl");
 
 Exec-form array elements can contain line breaks, because JSON form renders them as `\n`.
 
+### Values that start with `--`
+
+When the words right after an instruction's keyword start with `--`, BuildKit reads them as flags. Factories return an error for a value that would be read that way, such as `run("--network=none npm test")` or `workdir("--x")`. Exec-form commands and `healthcheck()` commands can start with `--`. The options that render as flags, such as `chown`, can't contain whitespace.
+
 ### Parsing
 
 `parse()` reads Dockerfile text into the same `Containerfile` the factories build, so you can inspect it or render it back:

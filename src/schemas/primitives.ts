@@ -202,6 +202,24 @@ function validateSingleLine<T extends string>(
 }
 
 /**
+ * Return an error for text that starts with `--`. BuildKit skips whitespace at the start of an
+ * instruction's text, then reads words as flags until it reaches one that doesn't start with
+ * `--`.
+ *
+ * @param text - The text to check. Pass it when BuildKit changes `value` before it reads flags,
+ *   such as when it joins continuations. Defaults to `value`.
+ */
+export function rejectFlag<T extends string>(
+  value: T,
+  field: string,
+  text: string = value,
+): Result<T, Array<ValidationError>> {
+  return /^[\s\u0085]*--/.test(text)
+    ? err([validationError(field, "must not start with --, which BuildKit reads as a flag", value)])
+    : ok(value);
+}
+
+/**
  * Validate a value as a DockerPath.
  */
 export function validateDockerPath(
@@ -335,6 +353,18 @@ export function maskQuoted(line: string): string {
 }
 
 /**
+ * Join a shell command's `\` continuations and drop the comment lines between them, the way
+ * BuildKit does before it looks for flags and heredocs.
+ */
+export function joinShellLines(command: string): string {
+  const lines = command.split("\n");
+  return lines
+    .map((line, i) => (i < lines.length - 1 ? line.replace(CONTINUATION_MARKER, "") : line))
+    .filter((line, i) => i === 0 || !line.trimStart().startsWith("#"))
+    .join("");
+}
+
+/**
  * Validate a shell-form command (RUN, CMD, ENTRYPOINT, HEALTHCHECK).
  *
  * Multi-line commands are allowed as `\` line continuations: every line except the last
@@ -366,12 +396,9 @@ export function validateShellCommand(
       ]);
     }
 
-    // BuildKit joins continuations before it looks for heredocs, so check the joined line:
-    // `<\` at the end of one line and `<EOF` on the next become `<<EOF`.
-    const joined = lines
-      .map((line, i) => (i < lines.length - 1 ? line.replace(CONTINUATION_MARKER, "") : line))
-      .join("");
-    if (HEREDOC_REDIRECT.test(joined)) {
+    // Check the joined line, because `<\` at the end of one line and `<EOF` on the next become
+    // `<<EOF`.
+    if (HEREDOC_REDIRECT.test(joinShellLines(str))) {
       return err([validationError(field, "must not start a heredoc (`<<WORD`)", value)]);
     }
     return ok(str);

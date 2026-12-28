@@ -52,7 +52,7 @@ import {
   validatePortRange,
   type DockerPath,
 } from "./schemas/index.js";
-import { maskQuoted } from "./schemas/primitives.js";
+import { joinShellLines, maskQuoted, rejectFlag } from "./schemas/primitives.js";
 import {
   ValidationError,
   combineNonEmpty,
@@ -91,6 +91,49 @@ function validateDockerPathArray(
 }
 
 /**
+ * Validate a shell-form command for RUN, CMD, or ENTRYPOINT, and reject one that starts with
+ * `--`. HEALTHCHECK commands skip this check because they follow the word CMD, and BuildKit
+ * stops looking for flags there.
+ */
+function validateLeadingShellCommand(
+  command: string,
+  field: string,
+): Result<string, Array<ValidationError>> {
+  return validateShellCommand(command, field).andThen((text) =>
+    rejectFlag(text, field, joinShellLines(text)),
+  );
+}
+
+/**
+ * Validate the sources of a COPY or ADD. Only the first is checked for a leading `--`, because
+ * BuildKit stops reading flags at the first word without one.
+ */
+function validateSources(
+  src: string | ReadonlyArray<string>,
+): Result<ReadonlyArray<DockerPath>, Array<ValidationError>> {
+  const first: unknown = isReadonlyArray(src) ? src[0] : src;
+  return Result.combineWithAllErrors([
+    validateDockerPathArray(src, "src"),
+    typeof first === "string" ? rejectFlag(first, "src[0]") : ok(first),
+  ])
+    .mapErr((errors) => errors.flat())
+    .map(([paths]) => paths);
+}
+
+/**
+ * Validate the value of a `--name=value` flag. BuildKit would read text after a space as
+ * another flag or an argument.
+ */
+function validateFlagValue(
+  value: unknown,
+  field: string = "value",
+): Result<string, Array<ValidationError>> {
+  return validateNonEmptyString(value, field).andThen((str) =>
+    /\s/.test(str) ? err([validationError(field, "must not contain whitespace", value)]) : ok(str),
+  );
+}
+
+/**
  * Create a FROM instruction.
  *
  * @param image - Docker image name (e.g., "node:18", "ghcr.io/user/app"). It can contain
@@ -113,7 +156,7 @@ export function from(
   return Result.combineWithAllErrors([
     validateImageName(image, "image"),
     validateOptional(options?.as, validateNonEmptyString, "as"),
-    validateOptional(options?.platform, validateNonEmptyString, "platform"),
+    validateOptional(options?.platform, validateFlagValue, "platform"),
   ])
     .mapErr((errors) => errors.flat())
     .map(([validatedImage, asValue, platformValue]) => ({
@@ -135,7 +178,7 @@ function validateRunCommand(
     | Result<Chain, Array<ValidationError>>,
 ): Result<RunInstruction["command"], Array<ValidationError>> {
   if (typeof command === "string") {
-    return validateShellCommand(command, "command").map(() => command);
+    return validateLeadingShellCommand(command, "command");
   }
 
   if (Array.isArray(command)) {
@@ -242,9 +285,12 @@ export function chain(steps: NonEmptyArray<string>): Result<Chain, Array<Validat
   if (!isReadonlyArray(steps) || steps.length === 0) {
     return err([validationError("steps", "must be a non-empty array of strings", steps)]);
   }
-  return combineNonEmpty(steps, (step, i) => validateChainStep(step, `steps[${i}]`)).map(
-    (validated) => ({ steps: validated }),
-  );
+  return combineNonEmpty(steps, (step, i) =>
+    validateChainStep(step, `steps[${i}]`).andThen((text) =>
+      // Only the first step follows RUN.
+      i === 0 ? rejectFlag(text, `steps[${i}]`) : ok(text),
+    ),
+  ).map((validated) => ({ steps: validated }));
 }
 
 /**
@@ -287,7 +333,9 @@ export function heredoc(
 
   return Result.combineWithAllErrors([
     validatedLines,
-    validateOptional(options?.interpreter, validateNonEmptyString, "interpreter"),
+    validateOptional(options?.interpreter, validateNonEmptyString, "interpreter").andThen(
+      (interpreter) => rejectFlag(interpreter ?? "", "interpreter").map(() => interpreter),
+    ),
   ])
     .mapErr((errors) => errors.flat())
     .andThen(([script, interpreter]) => {
@@ -320,11 +368,11 @@ export function copy(
   options?: CopyOptions,
 ): Result<CopyInstruction, Array<ValidationError>> {
   return Result.combineWithAllErrors([
-    validateDockerPathArray(src, "src"),
+    validateSources(src),
     validateDockerPath(dest, "dest"),
-    validateOptional(options?.from, validateNonEmptyString, "from"),
-    validateOptional(options?.chown, validateNonEmptyString, "chown"),
-    validateOptional(options?.chmod, validateNonEmptyString, "chmod"),
+    validateOptional(options?.from, validateFlagValue, "from"),
+    validateOptional(options?.chown, validateFlagValue, "chown"),
+    validateOptional(options?.chmod, validateFlagValue, "chmod"),
   ])
     .mapErr((errors) => errors.flat())
     .map(([srcArray, validatedDest, fromValue, chownValue, chmodValue]) => ({
@@ -359,10 +407,10 @@ export function add(
   options?: AddOptions,
 ): Result<AddInstruction, Array<ValidationError>> {
   return Result.combineWithAllErrors([
-    validateDockerPathArray(src, "src"),
+    validateSources(src),
     validateDockerPath(dest, "dest"),
-    validateOptional(options?.chown, validateNonEmptyString, "chown"),
-    validateOptional(options?.chmod, validateNonEmptyString, "chmod"),
+    validateOptional(options?.chown, validateFlagValue, "chown"),
+    validateOptional(options?.chmod, validateFlagValue, "chmod"),
   ])
     .mapErr((errors) => errors.flat())
     .map(([srcArray, validatedDest, chownValue, chmodValue]) => ({
@@ -389,10 +437,12 @@ export function add(
  * ```
  */
 export function workdir(path: string): Result<WorkdirInstruction, Array<ValidationError>> {
-  return validateDockerPath(path, "path").map((validatedPath) => ({
-    type: "WORKDIR" as const,
-    path: validatedPath,
-  }));
+  return validateDockerPath(path, "path")
+    .andThen((validatedPath) => rejectFlag(validatedPath, "path"))
+    .map((validatedPath) => ({
+      type: "WORKDIR" as const,
+      path: validatedPath,
+    }));
 }
 
 /**
@@ -413,11 +463,7 @@ function validateKey(value: unknown, field: string): Result<string, Array<Valida
         validationError(field, "must not contain whitespace, =, quotes, \\, or $", value),
       ]);
     }
-    return str.startsWith("--")
-      ? err([
-          validationError(field, "must not start with --, which BuildKit reads as a flag", value),
-        ])
-      : ok(str);
+    return rejectFlag(str, field);
   });
 }
 
@@ -534,7 +580,7 @@ export function cmd(
   command: string | ReadonlyArray<string>,
 ): Result<CmdInstruction, Array<ValidationError>> {
   if (typeof command === "string") {
-    return validateShellCommand(command, "command").map(() => ({
+    return validateLeadingShellCommand(command, "command").map(() => ({
       type: "CMD" as const,
       command,
     }));
@@ -571,7 +617,7 @@ export function entrypoint(
   command: string | ReadonlyArray<string>,
 ): Result<EntrypointInstruction, Array<ValidationError>> {
   if (typeof command === "string") {
-    return validateShellCommand(command, "command").map(() => ({
+    return validateLeadingShellCommand(command, "command").map(() => ({
       type: "ENTRYPOINT" as const,
       command,
     }));
@@ -687,7 +733,7 @@ export function user(
   group?: string,
 ): Result<UserInstruction, Array<ValidationError>> {
   return Result.combineWithAllErrors([
-    validateUserPart(user, "user"),
+    validateUserPart(user, "user").andThen((name) => rejectFlag(name, "user")),
     group === undefined ? ok(null) : validateUserPart(group, "group"),
   ])
     .mapErr((errors) => errors.flat())

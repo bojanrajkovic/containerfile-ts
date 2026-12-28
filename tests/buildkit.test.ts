@@ -6,22 +6,28 @@ import { ok, type Result } from "neverthrow";
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import {
+  add,
   arg,
   chain,
+  cmd,
   comment,
-  env,
-  label,
   containerfile,
-  from,
-  heredoc,
-  render,
-  run,
   type Containerfile,
+  copy,
+  entrypoint,
+  env,
+  from,
   type Group,
+  heredoc,
   type Instruction,
+  label,
   type MountOptions,
   type NonEmptyArray,
+  render,
+  run,
+  user,
   type ValidationError,
+  workdir,
 } from "../src/index.js";
 import { LINE_BREAK } from "../src/schemas/primitives.js";
 import { describeWithBuildKit, parseWithBuildKit } from "./support/buildkit.js";
@@ -113,6 +119,42 @@ describeWithBuildKit("BuildKit parses rendered output as modeled", () => {
       }),
       { numRuns: 200 },
     );
+  });
+
+  it("factories reject every value that BuildKit would read as a flag", async () => {
+    const text = fc
+      .array(fc.constantFrom("-", "--", "x", " ", "\t", "\\\n", "# \\\n", "\u0085", '"', "="), {
+        minLength: 1,
+        maxLength: 6,
+      })
+      .map((parts) => parts.join(""));
+    let accepted = 0;
+
+    await fc.assert(
+      fc.property(text, (value) => {
+        const results = [
+          run(value),
+          run(chain([value, "b"])),
+          run(heredoc(["a"], { interpreter: value })),
+          cmd(value),
+          entrypoint(value),
+          workdir(value),
+          user(value),
+          copy(value, "/d"),
+          add(value, "/d"),
+        ];
+        for (const result of results) {
+          result.map((instruction) => {
+            accepted++;
+            const parsed = parseWithBuildKit(render(build([from("alpine"), ok(instruction)])));
+            expect(parsed.instructions[1]?.flags).toEqual([]);
+          });
+        }
+      }),
+      { numRuns: 300 },
+    );
+
+    expect(accepted).toBeGreaterThan(100);
   });
 
   it("a heredoc script reaches BuildKit unchanged and unexpanded", async () => {

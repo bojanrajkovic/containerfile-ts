@@ -348,7 +348,19 @@ All factory functions validate inputs and return Results:
 - **Image names**: Must match Docker registry format. Variables can appear anywhere, with any BuildKit modifier. `validateImageName()` replaces each variable with its default or a stand-in and checks the result, so the text around the variables and any default must be valid. Whitespace, quotes, and backslashes are errors in an image with a variable.
 - **Paths**: Must be non-empty strings
 - **Command arrays**: Must be non-empty with non-empty elements
-- **ENV, LABEL, and ARG keys**: Non-empty, with no whitespace, `=`, quotes, `\`, or `$`, and not starting with `--` (BuildKit reads that as a flag and drops the pair).
+- **ENV, LABEL, and ARG keys**: Non-empty, with no whitespace, `=`, quotes, `\`, or `$`.
+- **Leading `--`**: BuildKit reads flags from the start of an instruction's text, so `rejectFlag` rejects a leading `--` in these values:
+  - shell-form `RUN`, `CMD`, and `ENTRYPOINT` commands
+  - the first step of a chain
+  - a heredoc's interpreter
+  - the first `COPY` or `ADD` source
+  - the `WORKDIR` path
+  - the `USER` user
+  - `ENV`, `LABEL`, and `ARG` keys
+
+  Exec-form commands and `HEALTHCHECK` commands can start with `--`.
+
+- **Flag values**: `platform`, `from`, `chown`, and `chmod` can't contain whitespace, because BuildKit would read the text after it as another flag or an argument.
 - **Line breaks**: Values rendered as plain text reject `\r`, `\n`, and a trailing continuation: a single `\`, optionally followed by spaces or tabs, matching BuildKit's `lineContinuationRegex`. A doubled `\\` is a literal backslash, so they can't inject or join instructions. Shell-form commands allow `\` line continuations when the last line is a command, and reject heredoc redirects (`validateShellCommand`). Exec-form elements allow line breaks, since JSON form escapes them.
 
 Errors are collected, not short-circuited. A single call may return multiple ValidationErrors.

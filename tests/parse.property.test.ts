@@ -18,6 +18,8 @@ import {
   healthcheck,
   healthcheckNone,
   heredoc,
+  inlineFile,
+  shellWithHeredocs,
   label,
   parse,
   render,
@@ -165,6 +167,16 @@ const instruction: fc.Arbitrary<Built<Instruction>> = fc
       .tuple(fc.array(scriptLine, { minLength: 1, maxLength: 4 }), maybe(word), mounts)
       .map(([lines, interpreter, list]) =>
         run(heredoc(nonEmpty(lines), { interpreter }), { mounts: list }),
+      ),
+    fc
+      .tuple(fc.array(scriptLine, { maxLength: 3 }), fc.array(scriptLine, { maxLength: 3 }), mounts)
+      .map(([a, b, list]) =>
+        run(shellWithHeredocs("cat <<A > /a && cat <<-'B' > /b", [a, b]), { mounts: list }),
+      ),
+    fc
+      .tuple(word, fc.array(scriptLine, { maxLength: 3 }), fc.boolean(), fc.array(word))
+      .map(([name, lines, expand, paths]) =>
+        copy([...paths, inlineFile(name, lines, { expand })], "/d/"),
       ),
     fc.constant(shell(["/bin/sh", "-c"])),
     words.map(([first, ...rest]) => comment(first ?? "x", ...rest)),

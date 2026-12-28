@@ -19,6 +19,8 @@ import {
   from,
   type Group,
   heredoc,
+  inlineFile,
+  shellWithHeredocs,
   type Instruction,
   label,
   type MountOptions,
@@ -157,9 +159,17 @@ describeWithBuildKit("BuildKit parses rendered output as modeled", () => {
     expect(accepted).toBeGreaterThan(100);
   });
 
+  it("COPY paths that look like an empty JSON array reach BuildKit unchanged", () => {
+    const parsed = parseWithBuildKit(render(build([from("alpine"), copy("[", "]")])));
+    expect(parsed.instructions[1]?.args).toEqual(["[", "]"]);
+  });
+
   it("COPY and ADD paths with whitespace reach BuildKit unchanged", async () => {
     const path = fc
-      .string({ unit: fc.constantFrom("a", "/", ".", "[", "]", ",", " ", "\t"), minLength: 1 })
+      .string({
+        unit: fc.constantFrom("a", "/", ".", "[", "]", ",", " ", "\t", "<", "<<"),
+        minLength: 1,
+      })
       .filter((s) => s.trim() !== "");
     await fc.assert(
       fc.property(
@@ -167,8 +177,12 @@ describeWithBuildKit("BuildKit parses rendered output as modeled", () => {
         fc.array(path, { minLength: 1 }),
         path,
         (make, src, dest) => {
-          const parsed = parseWithBuildKit(render(build([from("alpine"), make(src, dest)])));
-          expect(parsed.instructions[1]?.args).toEqual([...src, dest]);
+          // A path that is a heredoc, such as `<<a`, is an error.
+          make(src, dest).map((instruction) => {
+            const parsed = parseWithBuildKit(render(build([from("alpine"), ok(instruction)])));
+            expect(parsed.instructions[1]?.args).toEqual([...src, dest]);
+            expect(parsed.instructions[1]?.command?.["SourceContents"]).toBeNull();
+          });
         },
       ),
       { numRuns: 200 },
@@ -190,6 +204,81 @@ describeWithBuildKit("BuildKit parses rendered output as modeled", () => {
       }),
       { numRuns: 200 },
     );
+  });
+
+  it("an accepted shellWithHeredocs() reaches BuildKit unchanged", async () => {
+    const command = fc
+      .array(
+        fc.constantFrom("cat", "<<A", "<<-'B'", '<<"C D"', "'", '"', "\\", "| sh", "<<", "#"),
+        {
+          minLength: 1,
+          maxLength: 5,
+        },
+      )
+      .map((words) => words.join(" "));
+    const body = fc.array(fc.oneof(lineHostile, fc.constantFrom("A", "\tB", "RUN x")), {
+      maxLength: 3,
+    });
+    let accepted = 0;
+    await fc.assert(
+      fc.property(command, body, fc.array(body, { maxLength: 1 }), (text, first, rest) => {
+        shellWithHeredocs(text, [first, ...rest]).map((validated) => {
+          accepted++;
+          const parsed = parseWithBuildKit(
+            render(build([from("alpine"), run(ok(validated)), run("true")])),
+          );
+          expect(parsed.instructions.map((i) => i.cmd)).toEqual(["FROM", "RUN", "RUN"]);
+          expect(parsed.instructions[1]?.command?.["CmdLine"]).toEqual([text.trim()]);
+          expect(parsed.instructions[1]?.heredocs.map((h) => h.content)).toEqual(
+            [first, ...rest].map((lines) => lines.map((line) => `${line}\n`).join("")),
+          );
+        });
+      }),
+      { numRuns: 4000 },
+    );
+    expect(accepted).toBeGreaterThan(50);
+  });
+
+  it("an accepted inlineFile() reaches BuildKit as one file with its content", async () => {
+    const name = fc.string({
+      unit: fc.constantFrom("a", ".", "/", "-", "#", ",", "[", "]", "<", "'", '"', "$", "\\", " "),
+      minLength: 1,
+      maxLength: 4,
+    });
+    const files = fc.array(
+      fc.record({ name, lines: fc.array(lineHostile, { maxLength: 3 }), expand: fc.boolean() }),
+      { minLength: 1, maxLength: 2 },
+    );
+    let accepted = 0;
+    await fc.assert(
+      fc.property(fc.constantFrom(copy, add), files, name, name, (make, list, path, dest) => {
+        make([path, ...list.map((f) => inlineFile(f.name, f.lines, f))], dest).map(
+          (instruction) => {
+            accepted++;
+            const parsed = parseWithBuildKit(
+              render(build([from("alpine"), ok(instruction), run("true")])),
+            );
+            expect(parsed.instructions).toHaveLength(3);
+            expect(parsed.instructions[1]?.args).toHaveLength(list.length + 2);
+            expect(
+              parsed.instructions[1]?.heredocs.map(({ name, expand, content }) => ({
+                name,
+                expand,
+                content,
+              })),
+            ).toEqual(
+              list.map((f) => ({
+                name: f.name,
+                expand: f.expand,
+                content: f.lines.map((line) => `${line}\n`).join(""),
+              })),
+            );
+          },
+        );
+      }),
+      { numRuns: 4000 },
+    );
+    expect(accepted).toBeGreaterThan(50);
   });
 
   it("an accepted chain() is one RUN that runs every step", async () => {

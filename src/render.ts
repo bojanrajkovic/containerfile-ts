@@ -18,6 +18,7 @@ import type {
   VolumeInstruction,
   ShellInstruction,
   HealthcheckInstruction,
+  InlineFile,
   CommentInstruction,
   Group,
   Mount,
@@ -112,6 +113,10 @@ function renderRun(instruction: RunInstruction): string {
   if ("steps" in command) {
     return `${head} ${command.steps.map(renderChainStep).join(" \\\n    && ")}`;
   }
+  if ("heredocs" in command) {
+    const bodies = command.heredocs.flatMap(({ lines, delimiter }) => [...lines, delimiter]);
+    return [`${head} ${command.command}`, ...bodies].join("\n");
+  }
   if (!("delimiter" in command)) {
     return `${head} ${formatArray(command)}`;
   }
@@ -140,9 +145,25 @@ function renderChainStep(step: string, index: number): string {
   return `{ ${body}${terminator} }`;
 }
 
-/** Renders COPY and ADD paths. BuildKit splits a path at its whitespace unless the paths are in JSON form. */
-function renderPaths(paths: ReadonlyArray<string>): string {
-  return paths.some((path) => /\s/.test(path)) ? formatArray(paths) : paths.join(" ");
+/**
+ * Renders the sources and destination of a COPY or ADD. In JSON form, BuildKit doesn't split a
+ * path at whitespace, find a heredoc in part of a path, or read `[ ]` as an empty array. Inline
+ * files work only in plain form.
+ */
+function renderSources({ src, dest }: CopyInstruction | AddInstruction): string {
+  const files = src.filter((source): source is InlineFile => typeof source !== "string");
+  const paths = src.filter((source) => typeof source === "string");
+  if (files.length === 0 && [...paths, dest].some((path) => /\s|<<|^\[/.test(path))) {
+    return formatArray([...paths, dest]);
+  }
+  const words = src.map((source) => {
+    if (typeof source === "string") {
+      return source;
+    }
+    return source.expand ? `<<${source.name}` : `<<'${source.name}'`;
+  });
+  const bodies = files.flatMap(({ lines, name }) => [...lines, name]);
+  return [[...words, dest].join(" "), ...bodies].join("\n");
 }
 
 function renderCopy(instruction: CopyInstruction): string {
@@ -156,7 +177,7 @@ function renderCopy(instruction: CopyInstruction): string {
   if (instruction.chmod !== null) {
     line += ` --chmod=${instruction.chmod}`;
   }
-  return `${line} ${renderPaths([...instruction.src, instruction.dest])}`;
+  return `${line} ${renderSources(instruction)}`;
 }
 
 function renderAdd(instruction: AddInstruction): string {
@@ -167,7 +188,7 @@ function renderAdd(instruction: AddInstruction): string {
   if (instruction.chmod !== null) {
     line += ` --chmod=${instruction.chmod}`;
   }
-  return `${line} ${renderPaths([...instruction.src, instruction.dest])}`;
+  return `${line} ${renderSources(instruction)}`;
 }
 
 function renderWorkdir(instruction: WorkdirInstruction): string {

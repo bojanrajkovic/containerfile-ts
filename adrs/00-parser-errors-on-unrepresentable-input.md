@@ -7,8 +7,8 @@ Accepted
 ## Context
 
 `parse()` turns Dockerfile text into the same `Containerfile` that the factories build. The model
-is smaller than the Dockerfile language. It has no type for ONBUILD or STOPSIGNAL, no field for
-`COPY --link`, and one quoted form of heredoc. It also forgets formatting: spacing, keyword case,
+is smaller than the Dockerfile language. It has no type for ONBUILD or STOPSIGNAL, and no field for
+`COPY --link`. It also forgets formatting: spacing, keyword case,
 and the original heredoc delimiter.
 
 A parser can handle input outside the model in three ways: drop it, rewrite it into something the
@@ -21,7 +21,7 @@ It normalizes what the model holds but doesn't mean differently:
 
 - Keywords render in upper case, with one space between words.
 - Blank-line blocks become groups, and `render()` writes them back as blank lines.
-- A heredoc gets a delimiter derived from its body.
+- `heredoc()` generates the delimiter of a `RUN` script from its body.
 - A redundant `# escape=\` directive is dropped.
 
 `render(parse(text))` is therefore a normal form of the same Dockerfile, and
@@ -31,8 +31,9 @@ It normalizes what the model holds but doesn't mean differently:
 
 Dropping a flag or an instruction changes what the build does. `RUN --mount=type=cache` without
 its mount still builds, slower, and `ONBUILD` without its trigger builds an image that no longer
-runs the trigger. Rewriting has the same problem: an unquoted heredoc expands `$VAR` and a quoted
-one doesn't, so converting one to the other changes the script.
+runs the trigger. Rewriting has the same problem. The shell expands `$VAR` in the
+body of `RUN cat <<EOF` but not in the body of `RUN cat <<'EOF'`. Converting one to the other
+changes the output.
 
 An error is visible and fixable. The caller can edit the Dockerfile, or wait for the model to
 grow. Each error names the line, and parsing continues, so one run reports every problem.
@@ -43,5 +44,5 @@ grow. Each error names the line, and parsing continues, so one run reports every
   feature added to the model removes one error.
 - Tests compare `parse()` against BuildKit's own parser, because the contract is what BuildKit
   reads, not what we think a Dockerfile means.
-- We use `@e2b/dockerfile-utils` only to find instruction boundaries. All value parsing is ours, and
-  the factories validate the values.
+- We use `@e2b/dockerfile-utils` to find instruction boundaries and heredocs. We parse the
+  values ourselves, and the factories validate them.

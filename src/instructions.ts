@@ -32,6 +32,8 @@ import type {
   QuotedValue,
   Heredoc,
   HeredocOptions,
+  InlineFile,
+  ShellWithHeredocs,
   Chain,
   RunOptions,
 } from "./types.js";
@@ -60,10 +62,11 @@ import {
   validationError,
   isReadonlyArray,
 } from "./errors.js";
+import { findHeredocs, readHeredoc, stripTabs } from "./heredocs.js";
 import { validateMounts } from "./mounts.js";
 
 /**
- * Validate one Docker path or an array of them (COPY/ADD src, VOLUME paths).
+ * Validate one Docker path or an array of them.
  * Array must have at least one element.
  * Collects all element-level errors.
  */
@@ -104,20 +107,90 @@ function validateLeadingShellCommand(
   );
 }
 
+type InlineFileResult = Result<InlineFile, Array<ValidationError>>;
+
+/** A COPY or ADD source: a path, or an `inlineFile()` Result. */
+type Source = string | InlineFileResult;
+
+/** Reject a path such as `<<EOF`. BuildKit reads it as a heredoc even in JSON form. */
+function rejectHeredocPath(
+  path: DockerPath,
+  field: string,
+): Result<DockerPath, Array<ValidationError>> {
+  return readHeredoc(path) !== null
+    ? err([validationError(field, "must not be a heredoc (`<<NAME`). Use inlineFile()", path)])
+    : ok(path);
+}
+
+function validateSource(
+  source: Source,
+  field: string,
+): Result<DockerPath | InlineFile, Array<ValidationError>> {
+  if (
+    typeof source !== "string" &&
+    typeof (source as InlineFileResult | null)?.match === "function"
+  ) {
+    return source.mapErr((errors) => prefixErrors(field, errors));
+  }
+  return validateDockerPath(source, field).andThen((path) => rejectHeredocPath(path, field));
+}
+
 /**
- * Validate the sources of a COPY or ADD. Only the first is checked for a leading `--`, because
- * BuildKit stops reading flags at the first word without one.
+ * Validate the sources and destination of a COPY or ADD. Only the first source is checked for a
+ * leading `--`, because BuildKit stops reading flags at the first word without one.
+ *
+ * @param flags - The instruction's flag values. BuildKit searches the whole line for heredocs,
+ *   including the flags.
  */
-function validateSources(
-  src: string | ReadonlyArray<string>,
-): Result<ReadonlyArray<DockerPath>, Array<ValidationError>> {
-  const first: unknown = isReadonlyArray(src) ? src[0] : src;
+function validateSourcesAndDest(
+  src: Source | ReadonlyArray<Source>,
+  dest: string,
+  flags: ReadonlyArray<string | undefined>,
+): Result<Pick<CopyInstruction, "src" | "dest">, Array<ValidationError>> {
+  const sources = (isReadonlyArray(src) ? src : [src]) as ReadonlyArray<Source>;
+  const [first] = sources;
+  const validatedSources: Result<
+    ReadonlyArray<DockerPath | InlineFile>,
+    Array<ValidationError>
+  > = sources.length === 0
+    ? err([validationError("src", "must have at least one path", src)])
+    : Result.combineWithAllErrors(
+        sources.map((source, i) => validateSource(source, `src[${i}]`)),
+      ).mapErr((errors) => errors.flat());
+
   return Result.combineWithAllErrors([
-    validateDockerPathArray(src, "src"),
+    validatedSources,
+    validateDockerPath(dest, "dest").andThen((path) => rejectHeredocPath(path, "dest")),
     typeof first === "string" ? rejectFlag(first, "src[0]") : ok(first),
   ])
     .mapErr((errors) => errors.flat())
-    .map(([paths]) => paths);
+    .andThen(([validated, validatedDest]) => {
+      const names = validated.flatMap((source) => (typeof source === "string" ? [] : source.name));
+      if (new Set(names).size < names.length) {
+        return err([validationError("src", "inline files must have different names", names)]);
+      }
+
+      // Heredocs work only in plain form. In that form, BuildKit splits a path at a space and
+      // ignores every heredoc on a line with an unmatched quote.
+      const words = validated.map((source) =>
+        typeof source === "string" ? source : `<<${source.name}`,
+      );
+      const line = [...flags.map((flag) => flag ?? ""), ...words, validatedDest].join(" ");
+      const paths = [...validated.filter((source) => typeof source === "string"), validatedDest];
+      if (
+        names.length > 0 &&
+        (paths.some((path) => /\s/.test(path)) || findHeredocs(line).length !== names.length)
+      ) {
+        return err([
+          validationError(
+            "src",
+            "an inline file can't be combined with a path that contains whitespace or an unmatched quote",
+            paths,
+          ),
+        ]);
+      }
+      return ok({ src: validated, dest: validatedDest });
+    });
 }
 
 /**
@@ -175,6 +248,7 @@ function validateRunCommand(
     | string
     | ReadonlyArray<string>
     | Result<Heredoc, Array<ValidationError>>
+    | Result<ShellWithHeredocs, Array<ValidationError>>
     | Result<Chain, Array<ValidationError>>,
 ): Result<RunInstruction["command"], Array<ValidationError>> {
   if (typeof command === "string") {
@@ -190,21 +264,21 @@ function validateRunCommand(
     return err([
       validationError(
         "command",
-        "must be a string, an array of strings, or a heredoc() or chain() Result",
+        "must be a string, an array of strings, or a heredoc(), shellWithHeredocs(), or chain() Result",
         command,
       ),
     ]);
   }
 
-  return (command as Result<Heredoc | Chain, Array<ValidationError>>).mapErr((errors) =>
-    prefixErrors("command", errors),
+  return (command as Result<Heredoc | ShellWithHeredocs | Chain, Array<ValidationError>>).mapErr(
+    (errors) => prefixErrors("command", errors),
   );
 }
 
 /**
  * Create a RUN instruction.
  *
- * @param command - Shell form (string), exec form (array of strings), or a `heredoc()` or `chain()` Result
+ * @param command - Shell form (string), exec form (array of strings), or a `heredoc()`, `shellWithHeredocs()`, or `chain()` Result
  * @param options - Optional settings (mounts)
  * @returns Result with RunInstruction on success, ValidationError[] on failure
  *
@@ -228,6 +302,7 @@ export function run(
     | string
     | ReadonlyArray<string>
     | Result<Heredoc, Array<ValidationError>>
+    | Result<ShellWithHeredocs, Array<ValidationError>>
     | Result<Chain, Array<ValidationError>>,
   options?: RunOptions,
 ): Result<RunInstruction, Array<ValidationError>> {
@@ -340,6 +415,17 @@ export function heredoc(
     .mapErr((errors) => errors.flat())
     .andThen(([script, interpreter]) => {
       const delimiter = heredocDelimiter(script);
+      // An unmatched quote or another heredoc in the interpreter changes what BuildKit reads.
+      const starts = findHeredocs(`${interpreter ?? ""} <<'${delimiter}'`);
+      if (starts.length !== 1 || starts[0]?.name !== delimiter) {
+        return err([
+          validationError(
+            "interpreter",
+            "must not contain a heredoc or an unmatched quote",
+            interpreter,
+          ),
+        ]);
+      }
       return script.includes(delimiter)
         ? err([validationError("lines", `must not contain the line ${delimiter}`, lines)])
         : ok({ lines: script, interpreter, delimiter });
@@ -347,9 +433,139 @@ export function heredoc(
 }
 
 /**
+ * Create a command for `run()` that starts one or more heredocs. Use it when `heredoc()` can't
+ * express the command:
+ *
+ * - A pipe or redirect follows the heredoc.
+ * - The command starts several heredocs.
+ * - The shell expands variables in a body.
+ *
+ * The command renders as written. Quote a heredoc's name to keep the shell from expanding `$VAR`
+ * in its body. Write `<<-` to strip the body's leading tabs.
+ *
+ * @param command - One line of shell that starts a heredoc, such as `cat <<EOF > /etc/motd`
+ * @param bodies - The lines of each heredoc, in the order `command` starts them
+ * @returns Result with ShellWithHeredocs on success, ValidationError[] on failure
+ *
+ * @example
+ * ```typescript
+ * run(shellWithHeredocs("cat <<A > /a && cat <<'B' > /b", [["home is $HOME"], ["$5"]]));
+ * ```
+ */
+export function shellWithHeredocs(
+  command: string,
+  bodies: NonEmptyArray<ReadonlyArray<string>>,
+): Result<ShellWithHeredocs, Array<ValidationError>> {
+  // Defensive: the types stop TypeScript callers, but not JS or casting
+  if (!isReadonlyArray(bodies) || bodies.length === 0 || !bodies.every(isReadonlyArray)) {
+    return err([
+      validationError("bodies", "must be a non-empty array of arrays of strings", bodies),
+    ]);
+  }
+
+  return validateNonEmptyString(command, "command")
+    .andThen((text) => rejectFlag(text, "command"))
+    .andThen((text) => {
+      const starts = findHeredocs(text);
+      if (starts.length !== bodies.length) {
+        return err([
+          validationError(
+            "bodies",
+            `must have one body for each heredoc in the command, which has ${starts.length}`,
+            bodies,
+          ),
+        ]);
+      }
+      return combineNonEmpty(bodies, (lines, i) => {
+        const { name = "", chomp = false } = starts[i] ?? {};
+        return validateHeredocLines(lines, name, chomp, `bodies[${i}]`).map((validated) => ({
+          delimiter: name,
+          lines: validated,
+        }));
+      }).map((heredocs) => ({ command: text, heredocs }));
+    });
+}
+
+/** Validate a heredoc's lines, and reject one that would end the heredoc early. */
+function validateHeredocLines(
+  lines: ReadonlyArray<string>,
+  delimiter: string,
+  chomp: boolean,
+  field: string,
+): Result<ReadonlyArray<string>, Array<ValidationError>> {
+  return Result.combineWithAllErrors(
+    lines.map((line, i) =>
+      validateLine(line, `${field}[${i}]`).andThen((text) =>
+        (chomp ? stripTabs(text) : text) === delimiter
+          ? err([
+              validationError(
+                `${field}[${i}]`,
+                `must not be ${delimiter}, which ends the heredoc`,
+                line,
+              ),
+            ])
+          : ok(text),
+      ),
+    ),
+  ).mapErr((errors) => errors.flat());
+}
+
+/** Matches a leading `-`, or a character that would end or change a heredoc's name. */
+const FILE_NAME_UNSAFE = /[\s'"\\$<]|^-/;
+
+/**
+ * Create a `copy()` or `add()` source whose content is in the Dockerfile.
+ *
+ * Renders as a heredoc. BuildKit uses `name` as the file name when the destination is a
+ * directory. BuildKit copies the content exactly as given. To expand `$VAR` and `${VAR}` in the
+ * content, pass `{ expand: true }`.
+ *
+ * @param name - File name; no whitespace, quotes, `\\`, `$`, `<`, or leading `-`
+ * @param lines - Lines of the file; an empty array makes an empty file
+ * @param options - Optional settings (expand)
+ * @returns Result with InlineFile on success, ValidationError[] on failure
+ *
+ * @example
+ * ```typescript
+ * copy(inlineFile("app.conf", ["port=80"]), "/etc/");
+ * // COPY <<'app.conf' /etc/
+ * // port=80
+ * // app.conf
+ * ```
+ */
+export function inlineFile(
+  name: string,
+  lines: ReadonlyArray<string>,
+  options?: ValueOptions,
+): Result<InlineFile, Array<ValidationError>> {
+  return Result.combineWithAllErrors([
+    validateNonEmptyString(name, "name").andThen((text) =>
+      FILE_NAME_UNSAFE.test(text)
+        ? err([
+            validationError(
+              "name",
+              "must not contain whitespace, quotes, \\, $, or <, or start with -",
+              name,
+            ),
+          ])
+        : ok(text),
+    ),
+    isReadonlyArray(lines)
+      ? validateHeredocLines(lines, name, false, "lines")
+      : err([validationError("lines", "must be an array of strings", lines)]),
+  ])
+    .mapErr((errors) => errors.flat())
+    .map(([validatedName, validatedLines]) => ({
+      name: validatedName,
+      lines: validatedLines,
+      expand: options?.expand === true,
+    }));
+}
+
+/**
  * Create a COPY instruction.
  *
- * @param src - Source path(s) in build context (string or array)
+ * @param src - Source path(s) in build context, or `inlineFile()` Results (one or an array)
  * @param dest - Destination path in container
  * @param options - Optional settings (from, chown, chmod)
  * @returns Result with CopyInstruction on success, ValidationError[] on failure
@@ -363,22 +579,20 @@ export function heredoc(
  * ```
  */
 export function copy(
-  src: string | ReadonlyArray<string>,
+  src: Source | ReadonlyArray<Source>,
   dest: string,
   options?: CopyOptions,
 ): Result<CopyInstruction, Array<ValidationError>> {
   return Result.combineWithAllErrors([
-    validateSources(src),
-    validateDockerPath(dest, "dest"),
+    validateSourcesAndDest(src, dest, [options?.from, options?.chown, options?.chmod]),
     validateOptional(options?.from, validateFlagValue, "from"),
     validateOptional(options?.chown, validateFlagValue, "chown"),
     validateOptional(options?.chmod, validateFlagValue, "chmod"),
   ])
     .mapErr((errors) => errors.flat())
-    .map(([srcArray, validatedDest, fromValue, chownValue, chmodValue]) => ({
+    .map(([sources, fromValue, chownValue, chmodValue]) => ({
       type: "COPY" as const,
-      src: srcArray,
-      dest: validatedDest,
+      ...sources,
       from: fromValue,
       chown: chownValue,
       chmod: chmodValue,
@@ -388,7 +602,7 @@ export function copy(
 /**
  * Create an ADD instruction.
  *
- * @param src - Source path(s) in build context (string or array)
+ * @param src - Source path(s) in build context, or `inlineFile()` Results (one or an array)
  * @param dest - Destination path in container
  * @param options - Optional settings (chown, chmod)
  * @returns Result with AddInstruction on success, ValidationError[] on failure
@@ -402,21 +616,19 @@ export function copy(
  * ```
  */
 export function add(
-  src: string | ReadonlyArray<string>,
+  src: Source | ReadonlyArray<Source>,
   dest: string,
   options?: AddOptions,
 ): Result<AddInstruction, Array<ValidationError>> {
   return Result.combineWithAllErrors([
-    validateSources(src),
-    validateDockerPath(dest, "dest"),
+    validateSourcesAndDest(src, dest, [options?.chown, options?.chmod]),
     validateOptional(options?.chown, validateFlagValue, "chown"),
     validateOptional(options?.chmod, validateFlagValue, "chmod"),
   ])
     .mapErr((errors) => errors.flat())
-    .map(([srcArray, validatedDest, chownValue, chmodValue]) => ({
+    .map(([sources, chownValue, chmodValue]) => ({
       type: "ADD" as const,
-      src: srcArray,
-      dest: validatedDest,
+      ...sources,
       chown: chownValue,
       chmod: chmodValue,
     }));

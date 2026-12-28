@@ -3,7 +3,11 @@
 import { expect, it } from "vitest";
 import * as fc from "fast-check";
 import { parse, render } from "../src/index.js";
-import { describeWithBuildKit, parseWithBuildKit } from "./support/buildkit.js";
+import {
+  type ParsedInstruction,
+  describeWithBuildKit,
+  parseWithBuildKit,
+} from "./support/buildkit.js";
 
 // Fields that record where an instruction was written, which parse() normalizes.
 const POSITION_FIELDS = ["Location", "SourceCode", "OrigCmd", "Comments", "DocComment"];
@@ -21,23 +25,12 @@ type Meaning = {
 };
 
 /**
- * `command` with the heredoc delimiters named alike. parse() derives a new delimiter from the
- * script, so the original's name would never match.
+ * Replaces the name of the last heredoc in `command` with a fixed one. For `interpreter <<'NAME'`,
+ * parse() derives a new name from the script and writes it in single quotes.
  */
-function withoutDelimiters(
-  command: Record<string, unknown>,
-  names: ReadonlyArray<string>,
-): Record<string, unknown> {
-  if (names.length === 0) {
-    return command;
-  }
-  // parse() also writes a double-quoted delimiter in single quotes. Both stop expansion.
+function withoutDelimiters(command: Record<string, unknown>): Record<string, unknown> {
   const strip = (text: unknown) =>
-    typeof text === "string"
-      ? names
-          .reduce((t, name) => t.replaceAll(name, "DELIM"), text)
-          .replaceAll('"DELIM"', "'DELIM'")
-      : text;
+    typeof text === "string" ? text.replace(/<<\s*(['"])[^'"]*\1$/, "<<'DELIM'") : text;
   const { CmdLine, Files } = command;
   return {
     ...command,
@@ -82,6 +75,20 @@ function mergePairs(instructions: ReadonlyArray<Meaning>): Array<Meaning> {
     });
 }
 
+/**
+ * Returns the script that BuildKit runs for a RUN that is only a heredoc, or null for any other
+ * instruction. BuildKit ignores quotes around the name and strips leading tabs for `<<-`.
+ */
+function loneScript({ cmd, command, heredocs }: ParsedInstruction): string | null {
+  const CmdLine = command?.["CmdLine"];
+  const [line] = Array.isArray(CmdLine) ? CmdLine : [];
+  const [first] = heredocs;
+  if (cmd.toUpperCase() !== "RUN" || first === undefined || !/^\d*<<\S+$/.test(String(line))) {
+    return null;
+  }
+  return /^\d*<<-/.test(String(line)) ? first.content.replace(/^\t+/gm, "") : first.content;
+}
+
 /** What BuildKit makes of each instruction, without where it was written. */
 function meaning(dockerfile: string) {
   const parsed = parseWithBuildKit(dockerfile);
@@ -89,18 +96,28 @@ function meaning(dockerfile: string) {
     warnings: parsed.warnings,
     // The typed command, not the raw words: parse() drops quotes and writes AS in upper case.
     instructions: mergePairs(
-      parsed.instructions.map(({ cmd, error, command, mounts, heredocs }) => ({
-        cmd: cmd.toUpperCase(),
-        error,
-        command: withoutDelimiters(
-          Object.fromEntries(
-            Object.entries(command ?? {}).filter(([key]) => !POSITION_FIELDS.includes(key)),
+      parsed.instructions.map((instruction) => {
+        const { cmd, error, command, mounts, heredocs } = instruction;
+        const script = loneScript(instruction);
+        if (script !== null) {
+          return { cmd: "RUN", error, command: { script }, mounts, heredocs: [] };
+        }
+        return {
+          cmd: cmd.toUpperCase(),
+          error,
+          command: withoutDelimiters(
+            Object.fromEntries(
+              Object.entries(command ?? {}).filter(([key]) => !POSITION_FIELDS.includes(key)),
+            ),
           ),
-          heredocs.map((heredoc) => heredoc.name),
-        ),
-        mounts,
-        heredocs: heredocs.map(({ expand, content }) => ({ expand, content })),
-      })),
+          mounts,
+          // For COPY and ADD, the typed command already contains the files, with tabs stripped.
+          heredocs:
+            cmd.toUpperCase() === "RUN"
+              ? heredocs.map(({ expand, content }) => ({ expand, content }))
+              : [],
+        };
+      }),
     ),
   };
 }
@@ -210,6 +227,13 @@ ENV A="x y" B='$z' C=a\ b D="a\"b\\c" E=\$F G="a\qb" H=a"b c"'d e'f I= J=""`,
     ],
     ["heredocs in several stages", "FROM a AS b\nRUN <<'EOF'\nx\nEOF\n\nFROM b\nRUN <<'E2'\ny\nE2"],
     ["a here-string", "FROM a\nRUN cat <<< hi"],
+    ["a lone unquoted heredoc", "FROM a\nRUN <<EOF\necho $A\nEOF"],
+    ["a lone heredoc that strips tabs", "FROM a\nRUN <<-EOF\n\ta\n\t\tb\n\tEOF"],
+    ["several RUN heredocs", "FROM a\nRUN cat <<A > /a && cat <<-'B' | sh\n$1\nA\n\t2\n\tB"],
+    [
+      "COPY and ADD heredocs",
+      "FROM a\nCOPY --chmod=755 <<a.sh <<'b' x /d/\n$A\na.sh\n$B\nb\nADD <<-c /c\n\t1\n\tc",
+    ],
   ])("reads %s as the original does", (_name, dockerfile) => {
     const reparsed = render(parse(dockerfile)._unsafeUnwrap());
 
@@ -322,6 +346,47 @@ ENV A="x y" B='$z' C=a\ b D="a\"b\\c" E=\$F G="a\qb" H=a"b c"'d e'f I= J=""`,
     );
 
     // The skips must not hide the whole property.
+    expect(compared).toBeGreaterThan(20);
+  });
+
+  it("reads any mix of heredocs the way BuildKit does", async () => {
+    const start = fc.constantFrom(
+      "<<A",
+      "<<'A'",
+      '<<"A"',
+      "<<-A",
+      "<<-'A'",
+      "3<<A",
+      "<<B",
+      "<<'B'",
+      "<<",
+      "a<<b",
+      "\\<<A",
+      "'<<A'",
+      "x",
+      "'",
+      "| sh",
+      "/d",
+    );
+    const line = fc.constantFrom("A", "B", "\tA", "A ", "$x", "\t\ty", "", "# c", "RUN z", "z \\");
+    let compared = 0;
+
+    await fc.assert(
+      fc.property(
+        fc.constantFrom("RUN", "COPY", "ADD"),
+        fc.array(start, { minLength: 1, maxLength: 4 }),
+        fc.array(line, { maxLength: 6 }),
+        (keyword, words, lines) => {
+          const text = ["FROM a", `${keyword} ${words.join(" ")}`, ...lines].join("\n");
+          parse(text).map((cf) => {
+            compared++;
+            expect(meaning(render(cf))).toEqual(meaning(text));
+          });
+        },
+      ),
+      { numRuns: 4000 },
+    );
+
     expect(compared).toBeGreaterThan(20);
   });
 });

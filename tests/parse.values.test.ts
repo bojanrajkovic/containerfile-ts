@@ -160,6 +160,27 @@ describe("parse() COPY and ADD", () => {
     expect(after('ADD ["a b", "c", "/d/"]')).toMatchObject([{ src: ["a b", "c"], dest: "/d/" }]);
   });
 
+  it("reads heredoc sources as inline files, in order", () => {
+    expect(after("COPY <<a.txt x <<'b' <<-c /d/\n$A\na.txt\nb\n\t1\n\tc")).toMatchObject([
+      {
+        src: [
+          { name: "a.txt", lines: ["$A"], expand: true },
+          "x",
+          { name: "b", lines: [], expand: false },
+          { name: "c", lines: ["1"], expand: true },
+        ],
+        dest: "/d/",
+      },
+    ]);
+  });
+
+  it("reads << inside a path as text", () => {
+    expect(after('ADD ["a<<b", "x << c", "/d/"]\nCOPY a<<b /d')).toMatchObject([
+      { src: ["a<<b", "x << c"], dest: "/d/" },
+      { src: ["a<<b"], dest: "/d" },
+    ]);
+  });
+
   it("reads every COPY flag", () => {
     expect(after("COPY --from=build --chown=1:2 --chmod=755 a /d")).toMatchObject([
       { from: "build", chown: "1:2", chmod: "755", src: ["a"], dest: "/d" },
@@ -303,6 +324,16 @@ describe("parse() errors for values and flags", () => {
       'FROM a\nADD "a b" /d',
       { line: 2, field: "arguments", message: "JSON form" },
     ],
+    [
+      "a heredoc in JSON form, which BuildKit reads as an empty file",
+      'FROM a\nCOPY ["<<EOF", "/d"]',
+      { line: 2, field: "src[0]", message: "must not be a heredoc" },
+    ],
+    [
+      "two heredocs with one name",
+      "FROM a\nCOPY <<a <<a /d/\n1\na\n2\na",
+      { line: 2, field: "src", message: "different names" },
+    ],
     ["ADD with no words", "FROM a\nADD", { line: 2, field: "arguments", message: "ADD takes" }],
     [
       "COPY with an unterminated quote",
@@ -338,16 +369,6 @@ describe("parse() errors for values and flags", () => {
       "a quoted flag value",
       'FROM a\nCOPY --chown="a b" a /d',
       { line: 2, field: "flag", message: "quotes", value: '--chown="a' },
-    ],
-    [
-      "a COPY heredoc",
-      "FROM a\nCOPY <<EOF /d\nx\nEOF",
-      { line: 2, field: "heredoc", message: "COPY heredocs aren't supported" },
-    ],
-    [
-      "an ADD heredoc",
-      "FROM a\nADD <<EOF /d\nx\nEOF",
-      { line: 2, field: "heredoc", message: "ADD heredocs aren't supported" },
     ],
     [
       "HEALTHCHECK with nothing after it",

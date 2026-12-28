@@ -1,7 +1,7 @@
 // pattern: Functional Core
 
-import { DockerfileParser } from "dockerfile-ast";
-import { HEREDOC_REDIRECT, LINE_CONTINUATION } from "../schemas/primitives.js";
+import { DockerfileSyntaxError, parseDockerfileAst } from "@e2b/dockerfile-utils";
+import { LINE_CONTINUATION } from "../schemas/primitives.js";
 import type { NonEmptyArray } from "../types.js";
 
 /**
@@ -19,7 +19,7 @@ export type SourceEntry =
       readonly kind: "instruction";
       readonly line: number;
       readonly block: number;
-      /** Upper case, as `dockerfile-ast` reports it. */
+      /** The keyword in upper case. */
       readonly keyword: string;
       /**
        * Text after the keyword, `\` continuations kept and comment lines inside it removed.
@@ -49,90 +49,91 @@ function commentText(line: string): string {
   return (text.startsWith(" ") ? text.slice(1) : text).trimEnd();
 }
 
-/** Where an instruction sits in the text: 0-based lines, and where its keyword ends. */
+/** The 0-based line numbers of an instruction. */
 type Located = {
   readonly start: number;
   readonly end: number;
-  readonly keyword: string;
-  readonly keywordEnd: number;
+  /** The first line of its heredoc bodies, or null for an instruction without a heredoc. */
+  readonly bodyStart: number | null;
 };
 
-/** A line of an instruction between its first line and the line `dockerfile-ast` ends it at. */
-function isSkipped(lines: ReadonlyArray<string>, start: number, i: number): boolean {
-  const text = (lines[i] ?? "").trim();
-  return i > start && (text === "" || text.startsWith("#"));
+/** Find the last line of the instruction that starts at `start`, excluding any heredoc body. */
+function lastLine(lines: ReadonlyArray<string>, start: number): number {
+  const end = lines.findIndex(
+    (line, i) => i >= start && !/^\s*(#|$)/.test(line) && !LINE_CONTINUATION.test(line),
+  );
+  return end === -1 ? lines.length - 1 : end;
 }
 
 /**
- * The line of the instruction that starts at `start` and ends at `end` where a heredoc
- * starts, or -1 when it has none. The lines after it are the body, up to `end`.
+ * Find every instruction with `parseDockerfileAst()`, which stops at the first one it can't
+ * parse. To find the rest, record that instruction, blank out its lines, and parse again.
+ * Blank lines keep the later line numbers correct.
  */
-function heredocLine(lines: ReadonlyArray<string>, start: number, end: number): number {
-  for (let i = start; i <= end; i++) {
-    if (!isSkipped(lines, start, i) && HEREDOC_REDIRECT.test(lines[i] ?? "")) {
-      return i;
+function locate(lines: ReadonlyArray<string>): ReadonlyArray<Located> {
+  // The library doesn't look for heredocs after ONBUILD, so leave that keyword out.
+  const remaining = lines.map((line) => line.replace(/^\s*ONBUILD\s+(?=(RUN|COPY|ADD)\s)/i, ""));
+  const failed: Array<Located> = [];
+
+  for (;;) {
+    try {
+      // The library throws on an invalid parser directive, so a leading blank line makes it
+      // skip directives. readSource() reads `# escape=` itself.
+      const { instructions } = parseDockerfileAst(["", ...remaining].join("\n"));
+      const found = instructions.map(({ startLine, endLine, heredocs }) => {
+        // Content ends in a line break, so splitting it also counts the terminator line.
+        const bodyLines = heredocs.reduce((n, { content }) => n + content.split("\n").length, 0);
+        return {
+          start: startLine - 2,
+          end: endLine - 2,
+          bodyStart: bodyLines === 0 ? null : endLine - 1 - bodyLines,
+        };
+      });
+      return [...found, ...failed];
+    } catch (error) {
+      if (!(error instanceof DockerfileSyntaxError) || error.line === undefined) {
+        throw error;
+      }
+      const start = error.line - 2;
+      const last = lastLine(remaining, start);
+      // With no terminator, the body runs to the end of the text.
+      const unterminated = error.message.endsWith("unterminated heredoc");
+      const end = unterminated ? lines.length - 1 : last;
+      failed.push({ start, end, bodyStart: unterminated ? last + 1 : null });
+      remaining.fill("", start, end + 1);
     }
   }
-  return -1;
 }
 
-/**
- * The last line of the instruction that starts at `start` and that `dockerfile-ast` ends at
- * `end`, as BuildKit reads it. `dockerfile-ast` continues an instruction past a line that
- * ends in `\\`, but BuildKit doesn't: that `\` is escaped. Heredoc bodies don't end in `\`,
- * so an instruction that starts a heredoc keeps its range.
- */
-function lastLine(lines: ReadonlyArray<string>, start: number, end: number): number {
-  for (let i = start; i < end; i++) {
-    if (HEREDOC_REDIRECT.test(lines[i] ?? "") && !isSkipped(lines, start, i)) {
-      return end;
+/** Matches a parser directive, such as `# escape=\`. BuildKit reads them only at the top of the file. */
+const DIRECTIVE = /^\s*#\s*(?<name>syntax|escape|check)\s*=\s*(?<value>\S.*?)\s*$/i;
+
+function readEscape(lines: ReadonlyArray<string>): Source["escape"] {
+  for (const [i, line] of lines.entries()) {
+    const directive = DIRECTIVE.exec(line)?.groups;
+    if (directive === undefined) {
+      return null;
     }
-    if (!isSkipped(lines, start, i) && !LINE_CONTINUATION.test(lines[i] ?? "")) {
-      return i;
+    if (directive["name"]?.toLowerCase() === "escape") {
+      return { line: i + 1, value: directive["value"] ?? "" };
     }
   }
-  return end;
+  return null;
 }
 
 /**
- * Find every instruction with `dockerfile-ast`. Where BuildKit would end one earlier, the
- * lines after it are parsed again as a new Dockerfile.
- */
-function locate(lines: ReadonlyArray<string>, offset: number): Array<Located> {
-  const found: Array<Located> = [];
-  for (const instruction of DockerfileParser.parse(lines.join("\n")).getInstructions()) {
-    const start = instruction.getRange().start.line;
-    const end = instruction.getRange().end.line;
-    const last = lastLine(lines, start, end);
-    found.push({
-      start: start + offset,
-      end: last + offset,
-      keyword: instruction.getKeyword(),
-      keywordEnd: instruction.getInstructionRange().end.character,
-    });
-    if (last < end) {
-      return [...found, ...locate(lines.slice(last + 1), offset + last + 1)];
-    }
-  }
-  return found;
-}
-
-/**
- * Split Dockerfile text into comments and instructions. `dockerfile-ast` finds where each
- * instruction starts and ends. Everything else comes from the text, because its argument
- * values ignore quotes and drop spaces from JSON strings.
+ * Split Dockerfile text into comments and instructions. `parseDockerfileAst()` finds where
+ * each instruction starts and ends. `readSource()` reads everything else from the text, because
+ * the library drops comments and blank lines.
  *
  * @param text - Dockerfile text with `\n` line endings
  */
 export function readSource(text: string): Source {
   const lines = text.split("\n");
   const instructions = new Map(
-    locate(lines, 0).map((instruction) => [instruction.start, instruction]),
+    locate(lines).map((instruction) => [instruction.start, instruction]),
   );
-  const directive = DockerfileParser.parse(text)
-    .getDirectives()
-    .find((d) => d.getName().toLowerCase() === "escape");
-  const directiveLine = directive?.getRange().start.line;
+  const escape = readEscape(lines);
 
   const entries: Array<SourceEntry> = [];
   let block = 0;
@@ -152,11 +153,10 @@ export function readSource(text: string): Source {
       enter();
       const end = instruction.end;
       // A heredoc body is text: blank lines, `#` lines, and `\` endings mean nothing in it.
-      const bodyStart = heredocLine(lines, i, end) + 1;
-      const headEnd = bodyStart === 0 ? end : bodyStart - 1;
-      const body = bodyStart === 0 ? [] : lines.slice(bodyStart, end + 1);
-      const kept = [line.slice(instruction.keywordEnd).trimStart()];
-      for (let j = i + 1; j <= headEnd; j++) {
+      const bodyStart = instruction.bodyStart ?? end + 1;
+      const body = lines.slice(bodyStart, end + 1);
+      const kept = [line.trimStart()];
+      for (let j = i + 1; j < bodyStart; j++) {
         const next = lines[j] ?? "";
         if (next.trim() === "") {
           continue;
@@ -170,18 +170,23 @@ export function readSource(text: string): Source {
       }
       // The body keeps its end: a terminator with trailing spaces doesn't end a heredoc.
       const head = kept.join("\n").trimEnd();
+      const joinedHead = joinContinuations(head);
+      const [keyword = ""] = joinedHead.split(/\s/, 1);
+      const joined = joinedHead.slice(keyword.length).trimStart();
+      // A continuation can split the keyword. Then `head` doesn't start with it, so use the joined text.
+      const raw = head.startsWith(keyword) ? head.slice(keyword.length).trimStart() : joined;
       entries.push({
         kind: "instruction",
         line: i + 1,
         block,
-        keyword: instruction.keyword,
-        raw: [head, ...body].join("\n"),
-        joined: [joinContinuations(head), ...body].join("\n"),
+        keyword: keyword.toUpperCase(),
+        raw: [raw, ...body].join("\n"),
+        joined: [joined, ...body].join("\n"),
       });
       i = end;
     } else if (line.trim() === "") {
       afterBlank = true;
-    } else if (line.trim().startsWith("#") && i !== directiveLine) {
+    } else if (line.trim().startsWith("#") && i + 1 !== escape?.line) {
       enter();
       const previous = entries.at(-1);
       if (
@@ -199,11 +204,5 @@ export function readSource(text: string): Source {
     }
   }
 
-  return {
-    entries,
-    escape:
-      directive === undefined
-        ? null
-        : { line: directive.getRange().start.line + 1, value: directive.getValue() },
-  };
+  return { entries, escape };
 }

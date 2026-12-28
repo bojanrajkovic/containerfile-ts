@@ -280,13 +280,16 @@ ENV A="x y" B='$z' C=a\ b D="a\"b\\c" E=\$F G="a\qb" H=a"b c"'d e'f I= J=""`,
     expect(compared).toBeGreaterThan(50);
   });
 
-  it("finds the same instructions in any mix of continuations, comments, and blank lines", async () => {
+  it("finds the same instructions in any mix of continuations, comments, blank lines, and heredocs", async () => {
     const line = fc.constantFrom(
       "RUN a",
       "RUN b \\",
       "RUN c \\  ",
       "RUN d\\\\",
       "CMD x",
+      "RUN\\",
+      "RUN <<'EOF'",
+      "EOF",
       "WORKDIR /w",
       "  e",
       "  f \\",
@@ -299,11 +302,12 @@ ENV A="x y" B='$z' C=a\ b D="a\"b\\c" E=\$F G="a\qb" H=a"b c"'d e'f I= J=""`,
     await fc.assert(
       fc.property(fc.array(line, { minLength: 1, maxLength: 8 }), (lines) => {
         const text = ["FROM a", ...lines].join("\n");
-        const original = meaning(text);
+        const original = meaningOrNull(text);
         // Skip input BuildKit warns about or rejects, and input the model can't hold, such as
         // a continuation with no command after it.
         const result = parse(text);
         if (
+          original === null ||
           original.warnings.length > 0 ||
           original.instructions.some((i) => i.error) ||
           result.isErr()
@@ -314,7 +318,7 @@ ENV A="x y" B='$z' C=a\ b D="a\"b\\c" E=\$F G="a\qb" H=a"b c"'d e'f I= J=""`,
 
         expect(meaning(render(result._unsafeUnwrap()))).toEqual(original);
       }),
-      { numRuns: 300 },
+      { numRuns: 1000 },
     );
 
     // The skips must not hide the whole property.

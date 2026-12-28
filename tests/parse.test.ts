@@ -173,11 +173,19 @@ describe("parse() instructions", () => {
   });
 
   it("ends an instruction at a line that ends in an escaped backslash", () => {
-    // dockerfile-ast would continue the RUN onto the next line. BuildKit doesn't.
     const cf = parsed("FROM a\nRUN echo a\\\\\nRUN y");
 
     expect(shape(cf)).toEqual(["FROM", "RUN", "RUN"]);
     expect("instructions" in cf && cf.instructions[1]).toMatchObject({ command: "echo a\\\\" });
+  });
+
+  it.each([
+    ["right after the keyword", "FROM a\nRUN\\\n  b"],
+    ["inside the keyword", "FROM a\nRU\\\nN b"],
+  ])("reads a continuation %s", (_name, text) => {
+    const cf = parsed(text);
+
+    expect("instructions" in cf && cf.instructions[1]).toMatchObject({ type: "RUN", command: "b" });
   });
 
   it("reads FROM with AS in any case", () => {
@@ -334,6 +342,31 @@ describe("parse() errors", () => {
       { line: 1, field: "instruction" },
       { line: 2, field: "instruction" },
       { line: 3, field: "flag" },
+    ]);
+  });
+
+  it("reports a bad instruction once, however many lines it has", () => {
+    expect(
+      errorsOf(
+        [
+          "FROM a",
+          "FOO a \\",
+          "  # note",
+          "",
+          "  b",
+          "ONBUILD RUN <<EOF",
+          "BAR",
+          "EOF",
+          "ENV",
+          "RUN <<EOF",
+          "BAZ",
+        ].join("\n"),
+      ).map(({ line, field }) => [line, field]),
+    ).toEqual([
+      [2, "instruction"],
+      [6, "instruction"],
+      [9, "arguments"],
+      [10, "heredoc"],
     ]);
   });
 

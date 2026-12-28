@@ -87,7 +87,7 @@ src/
   edit.ts         # edit(): immutable editor; applies recorded edits to stage units, rebuilds through the factories
   parse.ts        # parse(): reads each entry, maps it, assembles the Containerfile
   parse/
-    source.ts     # Splits text into comments and instructions (the only dockerfile-ast import)
+    source.ts     # Splits text into comments and instructions (the only @e2b/dockerfile-utils import)
     words.ts      # Quote-aware word splitting, JSON string arrays, flag detection
     flags.ts      # readFlags(): the --name=value flags an instruction accepts
     mounts.ts     # parseMount(): one --mount= value to run()'s mount options
@@ -129,7 +129,7 @@ tests/
 - `neverthrow` - Type-safe Result types for error handling without exceptions
 - `@bojanrajkovic/go-duration` - Converts `Temporal.Duration` to Go duration strings for HEALTHCHECK. It needs a global `Temporal`, which `temporal-polyfill` supplies where the runtime lacks it.
 - `temporal-polyfill` - Provides the global `Temporal` (and its types). It does nothing on runtimes that already have `Temporal`.
-- `dockerfile-ast` - Finds where each instruction starts and ends, for `parse()`. It's CommonJS and imported by name. Its argument values ignore quotes, and it never validates, so `parse()` reads values from the text itself and validates through the factories.
+- `@e2b/dockerfile-utils` - Finds where each instruction and heredoc body starts and ends, for `parse()`. Its parser is a TypeScript port of BuildKit's. The library drops comments and blank lines, so `parse()` uses it only for line positions. `parse()` reads keywords, values, and comments from the text, and the factories validate them. It needs Node 22.
 
 **Dev dependencies (testing):**
 
@@ -274,7 +274,7 @@ Rendering behavior:
 `render(parse(text))` is the normal form of the same Dockerfile: `parse(render(cf))` keeps every instruction and renders the same text (adjacent comments join, and stage names come from `AS`). The decision to error instead of dropping or rewriting is in `adrs/00-parser-errors-on-unrepresentable-input.md`.
 
 - **Instructions read:** FROM, RUN, CMD, ENTRYPOINT, WORKDIR, USER, VOLUME, EXPOSE, SHELL, ENV, LABEL, ARG, COPY, ADD, HEALTHCHECK, and comments. These are errors, because the model can't hold them: any other instruction (ONBUILD, STOPSIGNAL, MAINTAINER, unknown keywords), a flag an instruction doesn't take, a `--mount` outside the model, a heredoc that isn't one quoted delimiter on a `RUN`, a `COPY` or `ADD` path that contains whitespace and isn't in JSON form, and a `# escape=` other than `\`. A `# escape=\` line is dropped.
-- **Source reading:** `parse/source.ts` is the only `dockerfile-ast` import. It uses the library for instruction start and end lines only. Where the library continues past a line ending in `\\` (BuildKit doesn't), `source.ts` parses the rest again. CRLF becomes LF first.
+- **Source reading:** Only `parse/source.ts` imports `@e2b/dockerfile-utils`. It uses the library to find the lines of each instruction and heredoc body. The library throws at the first instruction it can't parse. To report every error, `locate()` records that instruction, blanks out its lines, and parses again. CRLF becomes LF first.
 - **Exec form:** `JSON.parse` of the text with continuations joined decides it, and only an array of strings counts. `CMD ['a','b']` is shell form.
 - **Shell form:** the text stays as written, continuations included, with comment and blank lines inside a continuation removed. A removed comment moves above its instruction. The parser never produces `chain()`.
 - **Stages:** each `FROM` after the first starts a stage, and comment lines directly above it go with it. One `FROM` gives `{ instructions }`, and more give `{ stages }` named by `AS` or `stage-<index>`.

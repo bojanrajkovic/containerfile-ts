@@ -43,5 +43,5 @@ grow. Each error names the line, and parsing continues, so one run reports every
   feature added to the model removes one error.
 - Tests compare `parse()` against BuildKit's own parser, because the contract is what BuildKit
   reads, not what we think a Dockerfile means.
-- `dockerfile-ast` finds instruction boundaries only. It accepts malformed input without
-  complaint, and its argument values ignore quotes, so all validation and value parsing is ours.
+- We use `@e2b/dockerfile-utils` only to find instruction boundaries. All value parsing is ours, and
+  the factories validate the values.

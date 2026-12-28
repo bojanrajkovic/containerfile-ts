@@ -159,6 +159,19 @@ describeWithBuildKit("BuildKit parses rendered output as modeled", () => {
     expect(accepted).toBeGreaterThan(100);
   });
 
+  it.each([
+    ["a flag after a comment line indented with U+0085", "\\\n\u0085# \\\n--x"],
+    ["a last line that contains only U+0085", "a \\\n\u0085"],
+    ["a last line that is a comment indented with U+0085", "a \\\n\u0085# x"],
+  ])("rejects a command with %s", (_name, command) => {
+    expect(run(command).isErr()).toBe(true);
+  });
+
+  it("accepts U+FEFF before --, because BuildKit reads both as part of the command", () => {
+    const parsed = parseWithBuildKit(render(build([from("alpine"), run("\ufeff--x")])));
+    expect(parsed.instructions[1]).toMatchObject({ args: ["\ufeff--x"], flags: [] });
+  });
+
   it("COPY paths that look like an empty JSON array reach BuildKit unchanged", () => {
     const parsed = parseWithBuildKit(render(build([from("alpine"), copy("[", "]")])));
     expect(parsed.instructions[1]?.args).toEqual(["[", "]"]);

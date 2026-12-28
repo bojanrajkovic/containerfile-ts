@@ -372,3 +372,23 @@ describe("parse() errors", () => {
     expect(render(parsed("# escape=\\\nFROM a"))).toBe("FROM a");
   });
 });
+
+describe("parse() whitespace", () => {
+  it.each([
+    ["a comment line", "FROM a\n\u0085# note\nRUN b", "FROM a\n# note\nRUN b"],
+    ["a line break", "FROM a\n\u0085\nRUN b", "FROM a\n\nRUN b"],
+    ["an instruction", "FROM a\n\u0085RUN b", "FROM a\nRUN b"],
+    [
+      "a comment inside an instruction",
+      "FROM a\nRUN b \\\n\u0085# note\n c",
+      "FROM a\n# note\nRUN b \\\n c",
+    ],
+  ])("reads U+0085 before %s as whitespace", (_name, text, expected) => {
+    expect(parse(text).map(render)._unsafeUnwrap()).toBe(expected);
+  });
+
+  it("skips a byte order mark only at the start of the file", () => {
+    expect(parse("\ufeffFROM a").map(render)._unsafeUnwrap()).toBe("FROM a");
+    expect(parse("FROM a\n\ufeffRUN b").isErr()).toBe(true);
+  });
+});

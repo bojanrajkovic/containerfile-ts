@@ -140,6 +140,11 @@ function renderChainStep(step: string, index: number): string {
   return `{ ${body}${terminator} }`;
 }
 
+/** Renders COPY and ADD paths. BuildKit splits a path at its whitespace unless the paths are in JSON form. */
+function renderPaths(paths: ReadonlyArray<string>): string {
+  return paths.some((path) => /\s/.test(path)) ? formatArray(paths) : paths.join(" ");
+}
+
 function renderCopy(instruction: CopyInstruction): string {
   let line = "COPY";
   if (instruction.from !== null) {
@@ -151,9 +156,7 @@ function renderCopy(instruction: CopyInstruction): string {
   if (instruction.chmod !== null) {
     line += ` --chmod=${instruction.chmod}`;
   }
-  const srcStr = instruction.src.join(" ");
-  line += ` ${srcStr} ${instruction.dest}`;
-  return line;
+  return `${line} ${renderPaths([...instruction.src, instruction.dest])}`;
 }
 
 function renderAdd(instruction: AddInstruction): string {
@@ -164,9 +167,7 @@ function renderAdd(instruction: AddInstruction): string {
   if (instruction.chmod !== null) {
     line += ` --chmod=${instruction.chmod}`;
   }
-  const srcStr = instruction.src.join(" ");
-  line += ` ${srcStr} ${instruction.dest}`;
-  return line;
+  return `${line} ${renderPaths([...instruction.src, instruction.dest])}`;
 }
 
 function renderWorkdir(instruction: WorkdirInstruction): string {

@@ -358,7 +358,7 @@ Input the model can't represent is an error, never dropped silently. `parse()` r
 - A flag the instruction doesn't take, a repeated flag, or a flag written with a space (`--chown app:app`). The flags read are `FROM --platform`, `COPY --from --chown --chmod`, `ADD --chown --chmod`, `RUN --mount` (which can repeat), and the five `HEALTHCHECK` flags. Values can't contain quotes or a backslash.
 - A `--mount` the model can't hold: an unknown type or key, a key the type doesn't take (`size` on a cache mount), a missing `target` on a bind, cache, or tmpfs mount, or a path or id with a comma or whitespace.
 - A `RUN` heredoc that isn't one quoted delimiter. See Heredocs.
-- A `COPY` or `ADD` path with whitespace, since `render()` writes paths unquoted.
+- A `COPY` or `ADD` path that contains whitespace and isn't in JSON form, such as `COPY "a b" /app`. BuildKit splits the path at the space, even inside quotes. Write `COPY ["a b", "/app"]` instead.
 - A `FROM` image that contains a variable and uses a backslash or any quoting except double quotes around the whole image. BuildKit reads `'${BASE}'` as text, not as a variable.
 - A `# escape=` directive that isn't a backslash.
 

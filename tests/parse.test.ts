@@ -268,16 +268,6 @@ describe("parse() errors", () => {
       { line: 2, field: "flag", message: "RUN --network isn't supported" },
     ],
     [
-      "an unquoted RUN heredoc",
-      "FROM a\nRUN <<EOF\nx\nEOF",
-      {
-        line: 2,
-        field: "heredoc",
-        message:
-          "unquoted heredocs aren't supported: the shell would expand $VAR in the body, so write <<'EOF'",
-      },
-    ],
-    [
       "a backtick escape directive",
       "# escape=`\nFROM a",
       { line: 1, field: "directive", message: "# escape=` isn't supported", value: "`" },

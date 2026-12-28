@@ -5,7 +5,7 @@ import "temporal-polyfill/global";
 import { ParseDurationError, parseDuration } from "@bojanrajkovic/go-duration";
 import { Result, err, ok } from "neverthrow";
 import { type ValidationError, combineNonEmpty, validationError } from "../errors.js";
-import { HEREDOC_REDIRECT } from "../schemas/primitives.js";
+import { findHeredocs, readHeredoc, stripTabs } from "../heredocs.js";
 import {
   add,
   arg,
@@ -18,9 +18,11 @@ import {
   healthcheck,
   healthcheckNone,
   heredoc,
+  inlineFile,
   label,
   run,
   shell,
+  shellWithHeredocs,
   user,
   volume,
   workdir,
@@ -29,13 +31,16 @@ import type { ExposeOptions, Instruction, MountOptions, NonEmptyArray } from "..
 import { type Arg, type Pair, splitArgs, splitPairs } from "./assignments.js";
 import { readFlags } from "./flags.js";
 import { parseMount } from "./mounts.js";
-import { joinContinuations } from "./source.js";
+import { type SourceEntry, type SourceHeredoc, joinContinuations } from "./source.js";
 import { parseJsonStringArray, splitFlags, splitWords } from "./words.js";
 
 type Mapped = Result<NonEmptyArray<Instruction>, Array<ValidationError>>;
 
-/** The text after an instruction's keyword. See `SourceEntry`. */
-export type Args = { readonly raw: string; readonly joined: string };
+/** What follows an instruction's keyword. See `SourceEntry`. */
+export type Args = Pick<
+  Extract<SourceEntry, { kind: "instruction" }>,
+  "raw" | "joined" | "heredocs"
+>;
 
 const PORT = /^(\d+)(?:-(\d+))?(?:\/(tcp|udp|sctp))?$/i;
 
@@ -47,9 +52,12 @@ function argumentsError(message: string, value: string): Mapped {
   return err([validationError("arguments", message, value)]);
 }
 
-function heredocError(keyword: string, raw: string): Mapped {
-  return err([validationError("heredoc", `${keyword} heredocs aren't supported`, raw)]);
+function heredocError(message: string, value: string): Mapped {
+  return err([validationError("heredoc", message, value)]);
 }
+
+const UNTERMINATED =
+  "unterminated heredoc: the body must end with a line that contains only the heredoc's name";
 
 function mapFrom({ joined }: Args): Mapped {
   const { flags, rest } = splitFlags(joined);
@@ -110,63 +118,49 @@ function readRunFlags(
     .map(([, mounts]) => mounts);
 }
 
-/** What a heredoc start line may look like: an optional interpreter, then `<<'NAME'`. */
-const HEREDOC_START = /^(?<interpreter>.*?)\s*(?<!<)<<\s*(?<quote>['"])(?<name>[\w.-]+)\k<quote>$/;
+/** A command that ends in one quoted heredoc: `interpreter <<'NAME'`. */
+const INTERPRETER = /^(?<interpreter>.*\S)\s+<<\s*(?<quote>['"])[^'"]*\k<quote>$/;
 
-function heredocStartError(start: string): string {
-  if (/(?<!<)<<-/.test(start)) {
-    return "<<-EOF heredocs, which strip leading tabs, aren't supported";
-  }
-  if (/(?<!<)<<\s*[^'"\s]/.test(start)) {
-    return "unquoted heredocs aren't supported: the shell would expand $VAR in the body, so write <<'EOF'";
-  }
-  if (/<<\s*(['"])[\w.-]+\1\s*\S/.test(start)) {
-    return "text after the heredoc delimiter, such as a pipe or redirect, isn't supported";
-  }
-  return "a heredoc must start with a quoted delimiter, such as <<'EOF'";
-}
-
-/**
- * A RUN that starts a heredoc: `[interpreter ]<<'NAME'`, the body, then `NAME` alone on a line.
- * BuildKit keeps more forms than the model does, so those are errors, not rewrites.
- */
-function mapHeredoc(
+/** Map a RUN whose command, `start`, has at least one heredoc. */
+function mapRunHeredocs(
   start: string,
-  body: ReadonlyArray<string>,
+  heredocs: NonEmptyArray<SourceHeredoc>,
   mounts: ReadonlyArray<MountOptions>,
 ): Mapped {
-  const redirects = start.match(new RegExp(HEREDOC_REDIRECT.source, "g")) ?? [];
-  const match = HEREDOC_START.exec(start);
-  const name = match?.groups?.["name"];
-  const fail = (message: string) => err([validationError("heredoc", message, start)]);
+  const [{ chomp, lines }, ...others] = heredocs;
+  const [first, ...rest] = chomp ? lines.map(stripTabs) : lines;
 
-  if (redirects.length > 1) {
-    return fail("more than one heredoc per RUN isn't supported");
+  // BuildKit runs a lone heredoc as a script, whether or not its name is quoted.
+  if (readHeredoc(start) !== null) {
+    return first === undefined
+      ? heredocError("a RUN heredoc must have at least one line", start)
+      : one(run(heredoc([first, ...rest]), { mounts }));
   }
-  if (name === undefined) {
-    return fail(heredocStartError(start));
+
+  const interpreter = INTERPRETER.exec(start)?.groups?.["interpreter"];
+  if (
+    interpreter !== undefined &&
+    findHeredocs(interpreter).length === 0 &&
+    others.length === 0 &&
+    !chomp &&
+    first !== undefined
+  ) {
+    return one(run(heredoc([first, ...rest], { interpreter }), { mounts }));
   }
-  if (body.at(-1) !== name) {
-    return fail(`unterminated heredoc: no line holds only ${name}`);
-  }
-  const [first, ...rest] = body.slice(0, -1);
-  if (first === undefined) {
-    return fail("an empty heredoc isn't supported: heredoc() needs at least one line");
-  }
-  const interpreter = match?.groups?.["interpreter"]?.trim();
   return one(
-    run(heredoc([first, ...rest], { interpreter: interpreter === "" ? undefined : interpreter }), {
-      mounts,
-    }),
+    run(shellWithHeredocs(start, [lines, ...others.map((other) => other.lines)]), { mounts }),
   );
 }
 
-function mapRun({ raw, joined }: Args): Mapped {
+function mapRun({ raw, joined, heredocs }: Args): Mapped {
   const { flags, rest } = splitFlags(joined);
-  const [start = "", ...body] = rest.split("\n");
   return readRunFlags(flags).andThen((mounts) => {
-    if (HEREDOC_REDIRECT.test(start)) {
-      return mapHeredoc(start, body, mounts);
+    if (heredocs === "unterminated") {
+      return heredocError(UNTERMINATED, rest);
+    }
+    const [first, ...others] = heredocs;
+    if (first !== undefined) {
+      return mapRunHeredocs(rest, [first, ...others], mounts);
     }
     // The command keeps its continuations, so read it from the text that still has them. A
     // continuation inside a flag would cut the two readings in different places.
@@ -242,9 +236,9 @@ function mapExpose({ joined }: Args): Mapped {
   });
 }
 
-function mapCopy(keyword: "COPY" | "ADD", { raw, joined }: Args): Mapped {
-  if (HEREDOC_REDIRECT.test(raw)) {
-    return heredocError(keyword, raw);
+function mapCopy(keyword: "COPY" | "ADD", { joined, heredocs }: Args): Mapped {
+  if (heredocs === "unterminated") {
+    return heredocError(UNTERMINATED, joined);
   }
   const { flags, rest } = splitFlags(joined);
   const allowed = keyword === "COPY" ? ["--from", "--chown", "--chmod"] : ["--chown", "--chmod"];
@@ -266,11 +260,20 @@ function mapCopy(keyword: "COPY" | "ADD", { raw, joined }: Args): Mapped {
         joined,
       );
     }
+    const isFile = sources.map((word) => json === null && readHeredoc(word) !== null);
+    if (isFile.filter(Boolean).length !== heredocs.length) {
+      return heredocError(`${keyword} heredocs must be whole, unescaped sources`, joined);
+    }
+    const files = heredocs.map(({ name, lines, expand, chomp }) =>
+      inlineFile(name, chomp ? lines.map(stripTabs) : lines, { expand }),
+    );
+    // `files` is in the same order as the sources that start the heredocs.
+    const src = sources.map((word, i) => (isFile[i] === true ? (files.shift() ?? word) : word));
     const options = { chown: values["--chown"], chmod: values["--chmod"] };
     return one(
       keyword === "COPY"
-        ? copy(sources, dest, { ...options, from: values["--from"] })
-        : add(sources, dest, options),
+        ? copy(src, dest, { ...options, from: values["--from"] })
+        : add(src, dest, options),
     );
   });
 }

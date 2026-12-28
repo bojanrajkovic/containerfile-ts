@@ -19,7 +19,7 @@ export type FromInstruction = {
  */
 export type RunInstruction = {
   readonly type: "RUN";
-  readonly command: string | ReadonlyArray<string> | Heredoc | Chain;
+  readonly command: string | ReadonlyArray<string> | Heredoc | ShellWithHeredocs | Chain;
   readonly mounts: ReadonlyArray<Mount>;
 };
 
@@ -130,19 +130,52 @@ export type Heredoc = {
 };
 
 /**
+ * A RUN command that starts one or more heredocs, which the shell reads:
+ *
+ * ```
+ * RUN cat <<A > /a && cat <<'B' > /b
+ * line...
+ * A
+ * line...
+ * B
+ * ```
+ *
+ * In `command`, a quoted name turns off variable expansion in the body, and `<<-` strips the
+ * body's leading tabs. `heredocs` contains the bodies in the order that `command` starts them.
+ */
+export type ShellWithHeredocs = {
+  readonly command: string;
+  readonly heredocs: NonEmptyArray<{
+    readonly delimiter: string;
+    readonly lines: ReadonlyArray<string>;
+  }>;
+};
+
+/**
+ * A COPY or ADD source whose content is in the Dockerfile. It renders as a heredoc. BuildKit
+ * uses `name` as the file name when the destination is a directory. With `expand: true`,
+ * BuildKit expands `$VAR` in the content.
+ */
+export type InlineFile = {
+  readonly name: string;
+  readonly lines: ReadonlyArray<string>;
+  readonly expand: boolean;
+};
+
+/**
  * COPY instruction - copies files from build context or other stages
  *
  * @example
  * Single source: `COPY file.txt /dest/`
  * Multiple sources: `COPY file1.txt file2.txt /dest/`
  *
- * The `src` field is always a ReadonlyArray<string>.
+ * The `src` field is always an array of paths and inline files.
  * The factory function normalizes single files to arrays for consistent handling.
  * When using an array, the final element in the container must be a directory for correct semantics.
  */
 export type CopyInstruction = {
   readonly type: "COPY";
-  readonly src: ReadonlyArray<DockerPath>;
+  readonly src: ReadonlyArray<DockerPath | InlineFile>;
   readonly dest: DockerPath;
   readonly from: string | null;
   readonly chown: string | null;
@@ -157,13 +190,13 @@ export type CopyInstruction = {
  * Multiple sources: `ADD file1.txt file2.txt /app/`
  * URL source: `ADD https://example.com/file.tar.gz /app/`
  *
- * The `src` field is always a ReadonlyArray<string>.
+ * The `src` field is always an array of paths and inline files.
  * The factory function normalizes single sources to arrays for consistent handling.
  * Sources can be local files or URLs. When using an array, the final destination must be a directory.
  */
 export type AddInstruction = {
   readonly type: "ADD";
-  readonly src: ReadonlyArray<DockerPath>;
+  readonly src: ReadonlyArray<DockerPath | InlineFile>;
   readonly dest: DockerPath;
   readonly chown: string | null;
   readonly chmod: string | null;

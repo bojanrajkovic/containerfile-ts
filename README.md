@@ -118,23 +118,26 @@ dockerfile.match(
 
 ### Factory Functions
 
-| Function                         | Description                              |
-| -------------------------------- | ---------------------------------------- |
-| `from(image, options?)`          | FROM instruction                         |
-| `run(command, options?)`         | RUN instruction (string or exec form)    |
-| `copy(src, dest, options?)`      | COPY instruction                         |
-| `add(src, dest, options?)`       | ADD instruction                          |
-| `workdir(path)`                  | WORKDIR instruction                      |
-| `env(key, value)`                | ENV instruction                          |
-| `expose(port, options?)`         | EXPOSE instruction                       |
-| `cmd(command)`                   | CMD instruction (exec form)              |
-| `entrypoint(command)`            | ENTRYPOINT instruction (exec form)       |
-| `arg(name, options?)`            | ARG instruction                          |
-| `label(key, value)`              | LABEL instruction                        |
-| `comment(line, ...more)`         | Full-line comment, one argument per line |
-| `group([comment,] instructions)` | Instructions set off by blank lines      |
-| `stage(name, instructions)`      | Named stage for multi-stage builds       |
-| `containerfile(def)`             | Create containerfile definition          |
+| Function                             | Description                              |
+| ------------------------------------ | ---------------------------------------- |
+| `from(image, options?)`              | FROM instruction                         |
+| `run(command, options?)`             | RUN instruction (string or exec form)    |
+| `heredoc(lines, options?)`           | Multi-line script for `run()`            |
+| `shellWithHeredocs(command, bodies)` | `run()` command with heredocs            |
+| `inlineFile(name, lines, options?)`  | File content for `copy()` and `add()`    |
+| `copy(src, dest, options?)`          | COPY instruction                         |
+| `add(src, dest, options?)`           | ADD instruction                          |
+| `workdir(path)`                      | WORKDIR instruction                      |
+| `env(key, value)`                    | ENV instruction                          |
+| `expose(port, options?)`             | EXPOSE instruction                       |
+| `cmd(command)`                       | CMD instruction (exec form)              |
+| `entrypoint(command)`                | ENTRYPOINT instruction (exec form)       |
+| `arg(name, options?)`                | ARG instruction                          |
+| `label(key, value)`                  | LABEL instruction                        |
+| `comment(line, ...more)`             | Full-line comment, one argument per line |
+| `group([comment,] instructions)`     | Instructions set off by blank lines      |
+| `stage(name, instructions)`          | Named stage for multi-stage builds       |
+| `containerfile(def)`                 | Create containerfile definition          |
 
 ### Rendering
 
@@ -246,6 +249,36 @@ EOF_d2c21e47
 
 The script runs exactly as written. The delimiter is quoted, so the shell doesn't expand `$VAR` or process backslashes; read build args from the environment at run time. The delimiter comes from a hash of the script. The same script always gets the same delimiter, so the rendered line and BuildKit's layer cache stay stable, and no script line can end the heredoc early. Heredocs need BuildKit's Dockerfile frontend 1.4 or later.
 
+Use `shellWithHeredocs()` for commands that `heredoc()` can't express:
+
+- A command with a pipe or redirect after the heredoc.
+- A command with several heredocs.
+- A command whose heredoc body contains a `$VAR` that the shell expands.
+
+The command renders as written. The array contains the lines of each heredoc, in order. To stop the shell from expanding `$VAR` in a body, quote the heredoc's name, which is the word after `<<`:
+
+```typescript
+run(shellWithHeredocs("cat <<A > /a && cat <<'B' > /b", [["home is $HOME"], ["costs $5"]]));
+```
+
+`inlineFile()` creates a `copy()` or `add()` source whose content is in the Dockerfile, so you don't need a file in the build context. The content is literal unless you pass `expand: true`, which makes BuildKit expand `$VAR`:
+
+```typescript
+copy(inlineFile("app.conf", ["port=80"]), "/etc/");
+copy(inlineFile("version", ["${VERSION}"], { expand: true }), "/etc/version");
+```
+
+```dockerfile
+COPY <<'app.conf' /etc/
+port=80
+app.conf
+COPY <<version /etc/version
+${VERSION}
+version
+```
+
+A line can't match its heredoc's name, because that line would end the heredoc. Inline files in the same `copy()` or `add()` need different names. You can't combine an inline file with a path that contains whitespace.
+
 ### Mounts
 
 `run()` takes a `mounts` option for BuildKit's `--mount` flag. Each mount has a `type`, and each type accepts only its own options:
@@ -310,7 +343,7 @@ Keys can't contain whitespace, `=`, quotes, `\`, or `$`, and can't start with `-
 
 Each value must fit on its rendered line. A line break would start a new instruction, and a trailing single `\` (even with spaces after it) would pull the next instruction into this one, so factories reject both. A doubled `\\` is a literal backslash and is allowed.
 
-Shell-form commands (`run`, `cmd`, `entrypoint`, `healthcheck` with a string) can span lines with `\` continuations. Every line except the last must end with `\`, and the last line must be a command. Heredoc redirects such as `cat <<EOF` are rejected, because BuildKit would read the following Dockerfile lines as the heredoc body:
+Shell-form commands (`run`, `cmd`, `entrypoint`, `healthcheck` with a string) can span lines with `\` continuations. Every line except the last must end with `\`, and the last line must be a command. Heredoc redirects such as `cat <<EOF` are rejected, because BuildKit would read the following Dockerfile lines as the heredoc body. Use `heredoc()` or `shellWithHeredocs()` instead:
 
 ```typescript
 run("apt-get update && \\\n    apt-get install -y curl");
@@ -357,7 +390,9 @@ Input the model can't represent is an error, never dropped silently. `parse()` r
 - Any other instruction, such as `ONBUILD` or `STOPSIGNAL`.
 - A flag the instruction doesn't take, a repeated flag, or a flag written with a space (`--chown app:app`). The flags read are `FROM --platform`, `COPY --from --chown --chmod`, `ADD --chown --chmod`, `RUN --mount` (which can repeat), and the five `HEALTHCHECK` flags. Values can't contain quotes or a backslash.
 - A `--mount` the model can't hold: an unknown type or key, a key the type doesn't take (`size` on a cache mount), a missing `target` on a bind, cache, or tmpfs mount, or a path or id with a comma or whitespace.
-- A `RUN` heredoc that isn't one quoted delimiter. See Heredocs.
+- A heredoc with no terminating line.
+- A `RUN` that is only an empty heredoc.
+- Two heredocs with the same name in one `COPY` or `ADD`.
 - A `COPY` or `ADD` path that contains whitespace and isn't in JSON form, such as `COPY "a b" /app`. BuildKit splits the path at the space, even inside quotes. Write `COPY ["a b", "/app"]` instead.
 - A `FROM` image that contains a variable and uses a backslash or any quoting except double quotes around the whole image. BuildKit reads `'${BASE}'` as text, not as a variable.
 - A `# escape=` directive that isn't a backslash.
@@ -370,21 +405,19 @@ Each `--mount` flag becomes one entry of `run()`'s `mounts` option, in order, an
 
 #### Heredocs
 
-A `RUN` heredoc is read when it has one quoted delimiter, `<<'EOF'` or `<<"EOF"`, an optional interpreter before it, and the delimiter alone on the last line. The body keeps its blank lines, `#` lines, and backslashes exactly. BuildKit accepts the forms below, but the model has no field for them, so each is an error:
+`parse()` reads every heredoc form that BuildKit accepts on `RUN`, `COPY`, and `ADD`. It keeps blank lines, `#` lines, and backslashes in a body as written.
 
-- An unquoted `<<EOF`. BuildKit expands `$VAR` in an unquoted body before the script runs. Quote the delimiter instead: the shell then reads the same `ARG` and `ENV` values from the environment when the script runs.
-- `<<-EOF`, which strips leading tabs. Remove the tabs and use `<<'EOF'`.
-- More than one heredoc on a line. Use one `RUN` for each.
-- Text after the delimiter, such as `| sort` or `> /file`. Put it in the script, or use an interpreter that does it.
-- A heredoc on `COPY` or `ADD`. Create the file with a `RUN` heredoc.
-- An empty body. `heredoc()` needs at least one line.
-
-A heredoc with no terminating line is an error too, and BuildKit rejects it as well.
+| Dockerfile                     | Result                                                         |
+| ------------------------------ | -------------------------------------------------------------- |
+| `RUN <<EOF`, quoted or not     | `heredoc()`. BuildKit runs both the same way.                  |
+| `RUN python3 <<'EOF'`          | `heredoc()` with an `interpreter`                              |
+| Any other `RUN` with a heredoc | `shellWithHeredocs()`, with the command as written             |
+| `COPY <<EOF /d`                | `inlineFile()`, with `expand: true` when the name isn't quoted |
 
 Some input comes back in a different but equivalent form:
 
-- A heredoc gets a new delimiter derived from its body, and `<<"EOF"` is written with single quotes.
-
+- `heredoc()` generates a new delimiter from the body.
+- `RUN <<-EOF` and `COPY <<-EOF` render without the `-` and without the leading tabs in the body.
 - `EXPOSE 80 443` becomes one instruction per port. `ENV`, `LABEL`, and `ARG` with several pairs become one instruction per pair. `ENV A=1 B=$A` is an error, because a later pair in one `ENV` doesn't see an earlier one, and separate instructions would.
 - `ENV` and `LABEL` accept the old form, `ENV name value`, and write it as `name="value"`.
 - A value that uses a variable (`$VAR`, `${VAR}`) gets `expand: true`. A `$` that is escaped, in single quotes, or before a quote or backslash is text. A value that mixes the two, or has a quote or escape right after a variable name (`$A\b`), is an error. Write `${A}` instead.

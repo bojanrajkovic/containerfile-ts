@@ -1,8 +1,12 @@
 // pattern: Functional Core
 
 import { DockerfileSyntaxError, parseDockerfileAst } from "@e2b/dockerfile-utils";
+import type { HeredocStart } from "../heredocs.js";
 import { LINE_CONTINUATION } from "../schemas/primitives.js";
 import type { NonEmptyArray } from "../types.js";
+
+/** A heredoc in an instruction. `lines` is its body as written, including leading tabs. */
+export type SourceHeredoc = HeredocStart & { readonly lines: ReadonlyArray<string> };
 
 /**
  * One comment or instruction of a Dockerfile, in source order. `line` is 1-based and
@@ -23,11 +27,13 @@ export type SourceEntry =
       readonly keyword: string;
       /**
        * Text after the keyword, `\` continuations kept and comment lines inside it removed.
-       * A heredoc's body follows the line that starts it, line for line.
+       * Heredoc bodies are in `heredocs` instead.
        */
       readonly raw: string;
       /** `raw` with the continuations joined, the way BuildKit reads the instruction. */
       readonly joined: string;
+      /** The instruction's heredocs in order, or "unterminated" when a heredoc has no terminator. */
+      readonly heredocs: ReadonlyArray<SourceHeredoc> | "unterminated";
     };
 
 export type Source = {
@@ -53,8 +59,9 @@ function commentText(line: string): string {
 type Located = {
   readonly start: number;
   readonly end: number;
-  /** The first line of its heredoc bodies, or null for an instruction without a heredoc. */
-  readonly bodyStart: number | null;
+  /** The line after the instruction, where any heredoc bodies start. */
+  readonly bodyStart: number;
+  readonly heredocs: ReadonlyArray<SourceHeredoc> | "unterminated";
 };
 
 /** Find the last line of the instruction that starts at `start`, excluding any heredoc body. */
@@ -81,12 +88,21 @@ function locate(lines: ReadonlyArray<string>): ReadonlyArray<Located> {
       // skip directives. readSource() reads `# escape=` itself.
       const { instructions } = parseDockerfileAst(["", ...remaining].join("\n"));
       const found = instructions.map(({ startLine, endLine, heredocs }) => {
+        const end = endLine - 2;
         // Content ends in a line break, so splitting it also counts the terminator line.
-        const bodyLines = heredocs.reduce((n, { content }) => n + content.split("\n").length, 0);
+        const lengths = heredocs.map(({ content }) => content.split("\n").length);
+        const bodyStart = end + 1 - lengths.reduce((sum, length) => sum + length, 0);
+        let next = bodyStart;
         return {
           start: startLine - 2,
-          end: endLine - 2,
-          bodyStart: bodyLines === 0 ? null : endLine - 1 - bodyLines,
+          end,
+          bodyStart,
+          heredocs: heredocs.map(({ name, expand, chomp }, i) => {
+            const first = next;
+            next += lengths[i] ?? 0;
+            // Read from `lines`, because `remaining` doesn't have the ONBUILD keywords.
+            return { name, expand, chomp, lines: lines.slice(first, next - 1) };
+          }),
         };
       });
       return [...found, ...failed];
@@ -99,7 +115,12 @@ function locate(lines: ReadonlyArray<string>): ReadonlyArray<Located> {
       // With no terminator, the body runs to the end of the text.
       const unterminated = error.message.endsWith("unterminated heredoc");
       const end = unterminated ? lines.length - 1 : last;
-      failed.push({ start, end, bodyStart: unterminated ? last + 1 : null });
+      failed.push({
+        start,
+        end,
+        bodyStart: last + 1,
+        heredocs: unterminated ? "unterminated" : [],
+      });
       remaining.fill("", start, end + 1);
     }
   }
@@ -153,8 +174,7 @@ export function readSource(text: string): Source {
       enter();
       const end = instruction.end;
       // A heredoc body is text: blank lines, `#` lines, and `\` endings mean nothing in it.
-      const bodyStart = instruction.bodyStart ?? end + 1;
-      const body = lines.slice(bodyStart, end + 1);
+      const { bodyStart, heredocs } = instruction;
       const kept = [line.trimStart()];
       for (let j = i + 1; j < bodyStart; j++) {
         const next = lines[j] ?? "";
@@ -168,7 +188,6 @@ export function readSource(text: string): Source {
         }
         kept.push(next);
       }
-      // The body keeps its end: a terminator with trailing spaces doesn't end a heredoc.
       const head = kept.join("\n").trimEnd();
       const joinedHead = joinContinuations(head);
       const [keyword = ""] = joinedHead.split(/\s/, 1);
@@ -180,8 +199,9 @@ export function readSource(text: string): Source {
         line: i + 1,
         block,
         keyword: keyword.toUpperCase(),
-        raw: [raw, ...body].join("\n"),
-        joined: [joined, ...body].join("\n"),
+        raw,
+        joined,
+        heredocs,
       });
       i = end;
     } else if (line.trim() === "") {

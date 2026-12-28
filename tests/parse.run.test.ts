@@ -5,14 +5,24 @@ import {
   heredoc,
   parse,
   render,
+  shellWithHeredocs,
   type Containerfile,
   type Instruction,
+  type NonEmptyArray,
   type ParseError,
   type RunInstruction,
 } from "../src/index.js";
 
 function parsed(text: string): Containerfile {
   return parse(text)._unsafeUnwrap();
+}
+
+function nonEmpty<T>(items: ReadonlyArray<T>): NonEmptyArray<T> {
+  const [first, ...rest] = items;
+  if (first === undefined) {
+    throw new Error("expected at least one item");
+  }
+  return [first, ...rest];
 }
 
 /** The instructions after the FROM of a single-stage Dockerfile. */
@@ -258,26 +268,42 @@ describe("parse() RUN heredocs", () => {
     expect(runOf("RUN cat <<< hi").command).toBe("cat <<< hi");
   });
 
+  it.each([
+    ["unquoted", "RUN <<EOF\n\techo $A\nEOF", ["\techo $A"]],
+    ["tab-stripping", "RUN <<-EOF\n\techo $A\n\t\tb\n\tEOF", ["echo $A", "b"]],
+    ["quoted and tab-stripping", "RUN <<-'EOF'\n\tx\n\tEOF", ["x"]],
+  ])("reads a lone %s heredoc as a script", (_name, text, lines) => {
+    expect(runOf(text).command).toEqual(heredoc(nonEmpty(lines))._unsafeUnwrap());
+  });
+
+  it.each<[string, string, Array<Array<string>>]>([
+    ["an unquoted name after an interpreter", "python3 <<EOF\nx\nEOF", [["x"]]],
+    ["a pipe after the heredoc", "cat <<'EOF' | sort\nb\na\nEOF", [["b", "a"]]],
+    ["tabs to strip", "cat <<-EOF > /f\n\tb\n\tEOF", [["\tb"]]],
+    ["several heredocs", "cat <<A > /a && cat <<'B' > /b\n1\nA\n2\n\nB", [["1"], ["2", ""]]],
+    ["an empty body", "cat <<'EOF'\nEOF", [[]]],
+    ["a quoted word after a heredoc", "<<A << <<'B'\nx\nA", [["x"]]],
+  ])("keeps a command with %s as written", (_name, text, bodies) => {
+    const [command = ""] = text.split("\n", 1);
+
+    expect(runOf(`RUN ${text}`).command).toEqual(
+      shellWithHeredocs(command, nonEmpty(bodies))._unsafeUnwrap(),
+    );
+  });
+
+  it("keeps a heredoc body that looks like ONBUILD", () => {
+    expect(runOf("RUN <<EOF\nONBUILD RUN x\nEOF").command).toMatchObject({
+      lines: ["ONBUILD RUN x"],
+    });
+  });
+
   it.each<[string, string, string]>([
-    ["an unquoted delimiter", "RUN <<EOF\nx\nEOF", "unquoted"],
-    ["a tab-stripping heredoc", "RUN <<-EOF\n\tx\n\tEOF", "<<-"],
-    ["a quoted tab-stripping heredoc", "RUN <<-'EOF'\n\tx\n\tEOF", "<<-"],
-    ["two heredocs", "RUN <<'A' <<'B'\nx\nA\ny\nB", "more than one"],
-    [
-      "a pipe after the delimiter",
-      "RUN cat <<'EOF' | sort\nb\na\nEOF",
-      "after the heredoc delimiter",
-    ],
-    [
-      "a redirect after the delimiter",
-      "RUN cat <<'EOF' > /f\nb\nEOF",
-      "after the heredoc delimiter",
-    ],
     ["a heredoc with no terminator", "RUN <<'EOF'\nx", "unterminated"],
     ["a terminator with trailing spaces", "RUN <<'EOF'\nx\nEOF  ", "unterminated"],
-    ["an empty body", "RUN <<'EOF'\nEOF", "empty"],
-    ["a COPY heredoc", "COPY <<EOF /d\nx\nEOF", "COPY"],
-    ["an ADD heredoc", "ADD <<'EOF' /d\nx\nEOF", "ADD"],
+    ["an empty body", "RUN <<'EOF'\nEOF", "at least one line"],
+    ["a COPY heredoc with no terminator", "COPY <<EOF /d\nx", "unterminated"],
+    ["a heredoc as the destination", "COPY a <<EOF\nx\nEOF", "sources"],
+    ["an escaped heredoc source", "COPY \\<<A <<B /d\nx\nB", "sources"],
   ])("rejects %s", (_name, text, message) => {
     const [error, ...rest] = errorsOf(`FROM a\n${text}`);
 
@@ -287,9 +313,9 @@ describe("parse() RUN heredocs", () => {
   });
 
   it("still reads the Dockerfile after a rejected heredoc", () => {
-    expect(errorsOf("FROM a\nRUN <<EOF\nx\nEOF\nCMD ['a'\nRUN --link x")).toMatchObject([
+    expect(errorsOf("FROM a\nRUN <<EOF\nEOF\nCMD ['a'\nRUN --link x")).toMatchObject([
       { line: 2, field: "heredoc" },
-      { line: 6, field: "flag" },
+      { line: 5, field: "flag" },
     ]);
   });
 });

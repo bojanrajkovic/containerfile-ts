@@ -186,6 +186,15 @@ describe("parse() instructions", () => {
     });
   });
 
+  it.each([
+    ["FROM ${BASE}", "FROM ${BASE}"],
+    ['FROM "${BASE}" AS b', "FROM ${BASE} AS b"],
+    ["FROM ${REGISTRY:-ghcr.io}/app:$TAG", "FROM ${REGISTRY:-ghcr.io}/app:$TAG"],
+    ["FROM 'node:18'", "FROM node:18"],
+  ])("reads the image of %s", (text, expected) => {
+    expect(render(parsed(text))).toBe(expected);
+  });
+
   it("reads WORKDIR as the rest of the line", () => {
     expect(parsed("FROM a\nWORKDIR /my app")).toMatchObject({
       instructions: [{}, { type: "WORKDIR", path: "/my app" }],
@@ -283,6 +292,14 @@ describe("parse() errors", () => {
     ],
     ["FROM with extra words", "FROM a b c", { line: 1, field: "arguments" }],
     ["an invalid image", "FROM Not_An_Image!", { line: 1, field: "image" }],
+    [
+      "a single-quoted variable in FROM",
+      "FROM 'node:${V}'",
+      { line: 1, field: "arguments", message: "except double quotes around the whole image" },
+    ],
+    ["an escaped variable in FROM", "FROM \\$BASE", { line: 1, field: "arguments" }],
+    ["a partly quoted variable in FROM", 'FROM "node":${V}', { line: 1, field: "arguments" }],
+    ["a quoted pattern in FROM", 'FROM ${BASE%"*"}', { line: 1, field: "arguments" }],
     [
       "USER with two words",
       "FROM a\nUSER a b",

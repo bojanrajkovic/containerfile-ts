@@ -60,6 +60,15 @@ function mapFrom({ joined }: Args): Mapped {
     }
     const [image, keyword, name, ...extra] = split.words;
     const platform = values["--platform"];
+    // A quote or backslash can make a `$` literal, as in '${BASE}'. splitWords() removes
+    // quotes and backslashes, so check the original text.
+    const written = (rest.split(/\s/, 1)[0] ?? "").replace(/^"(.*)"$/, "$1");
+    if (written.includes("$") && /["'\\]/.test(written)) {
+      return argumentsError(
+        "a FROM image with a variable can't contain a backslash, or any quotes except double quotes around the whole image",
+        joined,
+      );
+    }
     if (image !== undefined && keyword === undefined) {
       return one(from(image, { platform }));
     }

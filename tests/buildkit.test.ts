@@ -67,6 +67,41 @@ describeWithBuildKit("BuildKit parses rendered output as modeled", () => {
     });
   }
 
+  it("BuildKit expands every image that from() accepts", async () => {
+    const image = fc
+      .array(
+        fc.oneof(
+          fc.constantFrom("a", "/", ":", "@", "$", "{", "}", "$A", "$1", " ", "\n", '"', "\\"),
+          fc
+            .tuple(
+              fc.constantFrom("", ":-", "-", ":+", "+", ":?", "?", "#", "%", "/", "//", ":=", ":"),
+              fc.constantFrom("", "a", "*", "a/b", "${B}", "${B:-b/c}", " "),
+            )
+            .map(([modifier, word]) => `\${A${modifier}${word}}`),
+        ),
+        { minLength: 1, maxLength: 4 },
+      )
+      .map((parts) => parts.join(""));
+    let accepted = 0;
+
+    await fc.assert(
+      fc.property(image, (text) => {
+        from(text).map((instruction) => {
+          accepted++;
+          const parsed = parseWithBuildKit(render(build([ok(instruction), run("true")])));
+          expect(parsed.instructions.map((i) => i.cmd)).toEqual(["FROM", "RUN"]);
+          expect(parsed.instructions[0]?.args).toEqual([text]);
+          expect(parsed.instructions[0]?.error).toBeUndefined();
+          // BuildKit read every `$` as part of a variable.
+          expect(parsed.instructions[0]?.command?.["BaseName"]).not.toMatch(/[${}]/);
+        });
+      }),
+      { numRuns: 1000 },
+    );
+
+    expect(accepted).toBeGreaterThan(50);
+  });
+
   it("an accepted shell-form run() is exactly one RUN", async () => {
     await fc.assert(
       fc.property(lineHostile, (command) => {

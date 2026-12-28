@@ -275,6 +275,20 @@ RUN --mount=type=cache,target=/root/.npm,id=npm,sharing=locked --mount=type=secr
 
 A mount renders as one comma-separated flag, so paths and ids can't contain a comma, a quote, a backslash, or whitespace. `$VAR` in a path or id expands at build time. Mounts work with every form of `run()`, including `chain()` and `heredoc()`, and need BuildKit.
 
+### Variables in FROM
+
+`from()` accepts variables anywhere in the image, with any modifier BuildKit supports:
+
+```typescript
+containerfile([
+  arg("REGISTRY", { defaultValue: "docker.io" }),
+  arg("VERSION"),
+  from("${REGISTRY}/library/node:${VERSION:-20}"),
+]);
+```
+
+The text around the variables and any default, such as the `20` in `${VERSION:-20}`, must form a valid image name. BuildKit checks all other values at build time. An image with a variable can't contain whitespace, quotes, or a backslash.
+
 ### ENV, LABEL, and ARG values
 
 Values render in double quotes and BuildKit stores them exactly as you pass them, including spaces, quotes, backslashes, and `$`:
@@ -341,6 +355,7 @@ Input the model can't represent is an error, never dropped silently. `parse()` r
 - A `--mount` the model can't hold: an unknown type or key, a key the type doesn't take (`size` on a cache mount), a missing `target` on a bind, cache, or tmpfs mount, or a path or id with a comma or whitespace.
 - A `RUN` heredoc that isn't one quoted delimiter. See Heredocs.
 - A `COPY` or `ADD` path with whitespace, since `render()` writes paths unquoted.
+- A `FROM` image that contains a variable and uses a backslash or any quoting except double quotes around the whole image. BuildKit reads `'${BASE}'` as text, not as a variable.
 - A `# escape=` directive that isn't a backslash.
 
 Shell-form `RUN` keeps its text as written, `\` continuations included. `parse()` never turns `&&` into a `chain()`. `CMD`, `ENTRYPOINT`, and `RUN` are exec form only when the text is a JSON array of strings, which is how BuildKit reads them. A comment inside a continued instruction moves to just above it. Words in `VOLUME`, `EXPOSE`, `COPY`, and `ADD` can be quoted with `'` or `"`.

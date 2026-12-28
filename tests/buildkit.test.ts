@@ -67,8 +67,8 @@ describeWithBuildKit("BuildKit parses rendered output as modeled", () => {
     });
   }
 
-  it("an accepted shell-form run() is exactly one RUN", () => {
-    fc.assert(
+  it("an accepted shell-form run() is exactly one RUN", async () => {
+    await fc.assert(
       fc.property(lineHostile, (command) => {
         run(command).map((instruction) => {
           const parsed = parseWithBuildKit(render(build([from("alpine"), ok(instruction)])));
@@ -80,9 +80,9 @@ describeWithBuildKit("BuildKit parses rendered output as modeled", () => {
     );
   });
 
-  it("a heredoc script reaches BuildKit unchanged and unexpanded", () => {
+  it("a heredoc script reaches BuildKit unchanged and unexpanded", async () => {
     const scriptLine = fc.string({ maxLength: 16 }).filter((s) => !LINE_BREAK.test(s));
-    fc.assert(
+    await fc.assert(
       fc.property(fc.array(scriptLine, { minLength: 1, maxLength: 5 }), (lines) => {
         const [first, ...rest] = lines;
         const parsed = parseWithBuildKit(
@@ -97,8 +97,8 @@ describeWithBuildKit("BuildKit parses rendered output as modeled", () => {
     );
   });
 
-  it("an accepted chain() is one RUN that runs every step", () => {
-    fc.assert(
+  it("an accepted chain() is one RUN that runs every step", async () => {
+    await fc.assert(
       fc.property(fc.array(lineHostile, { minLength: 1, maxLength: 4 }), (steps) => {
         const [first, ...rest] = steps;
         chain([first ?? "", ...rest]).map((validated) => {
@@ -115,8 +115,8 @@ describeWithBuildKit("BuildKit parses rendered output as modeled", () => {
     );
   });
 
-  it("an accepted comment() never becomes an instruction", () => {
-    fc.assert(
+  it("an accepted comment() never becomes an instruction", async () => {
+    await fc.assert(
       fc.property(fc.array(lineHostile, { minLength: 1, maxLength: 3 }), (lines) => {
         const [first, ...rest] = lines;
         comment(first ?? "", ...rest).map((instruction) => {
@@ -224,7 +224,7 @@ describeWithBuildKit("BuildKit parses rendered output as modeled", () => {
       ]);
     });
 
-    it("an accepted mount is one mount with the modeled target, whatever the characters", () => {
+    it("an accepted mount is one mount with the modeled target, whatever the characters", async () => {
       // `$` is left out: BuildKit expands it, by design, so the target wouldn't match.
       const text = fc.string({
         unit: fc.constantFrom(
@@ -248,7 +248,7 @@ describeWithBuildKit("BuildKit parses rendered output as modeled", () => {
         minLength: 1,
         maxLength: 10,
       });
-      fc.assert(
+      await fc.assert(
         fc.property(text, text, (target, id) => {
           const result = run("true", { mounts: [{ type: "cache", target, id }] });
           result.map(() => {
@@ -278,8 +278,8 @@ describeWithBuildKit("BuildKit parses rendered output as modeled", () => {
       ["ENV", "Env", (k: string, v: string) => env(k, v)],
       ["LABEL", "Labels", (k: string, v: string) => label(k, v)],
       ["ARG", "Args", (k: string, v: string) => arg(k, { defaultValue: v })],
-    ] as const)("%s stores any accepted value exactly", (cmd, field, make) => {
-      fc.assert(
+    ] as const)("%s stores any accepted value exactly", async (cmd, field, make) => {
+      await fc.assert(
         fc.property(key, value, (k, v) => {
           const parsed = parseWithBuildKit(render(build([from("alpine"), make(k, v)])));
           expect(parsed.instructions.map((i) => i.cmd)).toEqual(["FROM", cmd]);

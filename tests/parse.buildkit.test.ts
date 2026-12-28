@@ -211,7 +211,7 @@ ENV A="x y" B='$z' C=a\ b D="a\"b\\c" E=\$F G="a\qb" H=a"b c"'d e'f I= J=""`,
 
   it.each(["ENV", "LABEL", "ARG"])(
     "reads any %s value, quoted or not, the way BuildKit does",
-    (keyword) => {
+    async (keyword) => {
       // Characters BuildKit reads specially in a value: quotes, escapes, expansion, spaces.
       const value = fc.string({
         unit: fc.constantFrom("a", "x", " ", '"', "'", "\\", "$", "{", "}", "="),
@@ -219,7 +219,7 @@ ENV A="x y" B='$z' C=a\ b D="a\"b\\c" E=\$F G="a\qb" H=a"b c"'d e'f I= J=""`,
       });
       let compared = 0;
 
-      fc.assert(
+      await fc.assert(
         fc.property(value, (text) => {
           const dockerfile = `FROM a\n${keyword} K=${text}`;
           const original = meaningOrNull(dockerfile);
@@ -246,7 +246,7 @@ ENV A="x y" B='$z' C=a\ b D="a\"b\\c" E=\$F G="a\qb" H=a"b c"'d e'f I= J=""`,
     },
   );
 
-  it("finds the same instructions in any mix of continuations, comments, and blank lines", () => {
+  it("finds the same instructions in any mix of continuations, comments, and blank lines", async () => {
     const line = fc.constantFrom(
       "RUN a",
       "RUN b \\",
@@ -262,7 +262,7 @@ ENV A="x y" B='$z' C=a\ b D="a\"b\\c" E=\$F G="a\qb" H=a"b c"'d e'f I= J=""`,
     );
     let compared = 0;
 
-    fc.assert(
+    await fc.assert(
       fc.property(fc.array(line, { minLength: 1, maxLength: 8 }), (lines) => {
         const text = ["FROM a", ...lines].join("\n");
         const original = meaning(text);

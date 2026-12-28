@@ -217,8 +217,8 @@ function instructionsByStage(cf: Containerfile): Array<Array<Instruction>> {
 }
 
 describe("parse() text fixed point", () => {
-  it("renders the same text after parse(render(cf)) for a single stage", () => {
-    fc.assert(
+  it("renders the same text after parse(render(cf)) for a single stage", async () => {
+    await fc.assert(
       fc.property(chunks, (parts) => {
         const text = render(singleStage(parts));
 
@@ -228,8 +228,8 @@ describe("parse() text fixed point", () => {
     );
   });
 
-  it("renders the same text after parse(render(cf)) for several stages", () => {
-    fc.assert(
+  it("renders the same text after parse(render(cf)) for several stages", async () => {
+    await fc.assert(
       fc.property(fc.array(chunks, { minLength: 2, maxLength: 3 }), (stages) => {
         const text = render(multiStage(stages));
 
@@ -239,8 +239,8 @@ describe("parse() text fixed point", () => {
     );
   });
 
-  it("keeps the instructions of every stage", () => {
-    fc.assert(
+  it("keeps the instructions of every stage", async () => {
+    await fc.assert(
       fc.property(fc.array(chunks, { minLength: 2, maxLength: 3 }), (stages) => {
         const original = multiStage(stages);
 

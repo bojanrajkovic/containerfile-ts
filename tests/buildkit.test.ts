@@ -102,13 +102,16 @@ describeWithBuildKit("BuildKit parses rendered output as modeled", () => {
       fc.property(fc.array(lineHostile, { minLength: 1, maxLength: 4 }), (steps) => {
         const [first, ...rest] = steps;
         chain([first ?? "", ...rest]).map((validated) => {
-          const parsed = parseWithBuildKit(
-            render(build([from("alpine"), run(ok(validated)), run("true")])),
-          );
+          const text = render(build([from("alpine"), run(ok(validated)), run("true")]));
+          const parsed = parseWithBuildKit(text);
           expect(parsed.instructions.map((i) => i.cmd)).toEqual(["FROM", "RUN", "RUN"]);
           const cmdLine = parsed.instructions[1]?.command?.["CmdLine"] as ReadonlyArray<string>;
           // BuildKit joins each continuation onto the next line and trims the ends.
-          expect(cmdLine).toEqual([validated.steps.join("     && ").trim()]);
+          const chainText = text.slice("FROM alpine\nRUN ".length, -"\nRUN true".length);
+          expect(cmdLine).toEqual([chainText.replaceAll("\\\n", "").trim()]);
+          for (const step of validated.steps) {
+            expect(chainText).toContain(step.trimEnd());
+          }
         });
       }),
       { numRuns: 200 },

@@ -23,6 +23,7 @@ import type {
   Mount,
   QuotedValue,
 } from "./types.js";
+import { maskQuoted } from "./schemas/primitives.js";
 
 /**
  * Formats an array as a JSON array with proper spacing after commas
@@ -109,7 +110,7 @@ function renderRun(instruction: RunInstruction): string {
     return `${head} ${command}`;
   }
   if ("steps" in command) {
-    return `${head} ${command.steps.join(" \\\n    && ")}`;
+    return `${head} ${command.steps.map(renderChainStep).join(" \\\n    && ")}`;
   }
   if (!("delimiter" in command)) {
     return `${head} ${formatArray(command)}`;
@@ -121,6 +122,22 @@ function renderRun(instruction: RunInstruction): string {
     ...command.lines,
     command.delimiter,
   ].join("\n");
+}
+
+/**
+ * Wraps a step after the first in `{ ...; }` if it contains `||`, `;`, or `&`. Without the
+ * braces, those operators would let the chain continue after an earlier step fails. Braces run
+ * the step in the current shell, so the step's `cd` and variable changes apply to later steps.
+ * `( ... )` would run the step in a subshell.
+ */
+function renderChainStep(step: string, index: number): string {
+  if (index === 0 || !/;|\|\||(?<![&<>])&(?!&)/.test(maskQuoted(step))) {
+    return step;
+  }
+  const body = step.trimEnd();
+  // An escaped `;`, as in `find -exec ... \;`, doesn't end the command.
+  const terminator = /(?<!\\)(?:\\\\)*[;&]$/.test(body) ? "" : ";";
+  return `{ ${body}${terminator} }`;
 }
 
 function renderCopy(instruction: CopyInstruction): string {

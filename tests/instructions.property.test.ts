@@ -117,10 +117,12 @@ describe("user() properties", () => {
   const userPart = fc
     .string({ minLength: 1, maxLength: 20 })
     .filter((s) => !/[\s:]/.test(s) && singleLine(s));
+  // BuildKit reads a leading `--` as a flag, so user() rejects it.
+  const userName = userPart.filter((s) => !s.startsWith("--"));
 
   it("renders user and group so they split back apart on ':'", async () => {
     await fc.assert(
-      fc.property(userPart, fc.option(userPart, { nil: undefined }), (u, g) => {
+      fc.property(userName, fc.option(userPart, { nil: undefined }), (u, g) => {
         const instruction = user(u, g)._unsafeUnwrap();
         const line = render({ instructions: [instruction] });
         expect(line.slice("USER ".length).split(":")).toEqual(g === undefined ? [u] : [u, g]);

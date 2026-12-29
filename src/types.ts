@@ -294,6 +294,16 @@ export type UserInstruction = {
 };
 
 /**
+ * STOPSIGNAL instruction - sets the signal that stops the container
+ *
+ * `signal` is a name, a number, or a variable, as the caller wrote it.
+ */
+export type StopsignalInstruction = {
+  readonly type: "STOPSIGNAL";
+  readonly signal: string;
+};
+
+/**
  * VOLUME instruction - declares mount points
  *
  * The `paths` field is always a ReadonlyArray<string>; the factory normalizes a single path.
@@ -365,6 +375,7 @@ export type Instruction =
   | ArgInstruction
   | LabelInstruction
   | UserInstruction
+  | StopsignalInstruction
   | VolumeInstruction
   | ShellInstruction
   | HealthcheckInstruction

@@ -26,6 +26,7 @@ import {
   run,
   shell,
   stage,
+  stopsignal,
   user,
   volume,
   workdir,
@@ -149,6 +150,7 @@ const instruction: fc.Arbitrary<Built<Instruction>> = fc
       .map(([ws, interval, timeout, retries]) => healthcheck(ws, { interval, timeout, retries })),
     word.map((w) => workdir(`/${w}`)),
     fc.tuple(word, fc.option(word, { nil: undefined })).map(([u, g]) => user(u, g)),
+    fc.constantFrom("SIGTERM", "9", "${SIG:-SIGQUIT}").map((signal) => stopsignal(signal)),
     words.map((ws) => volume(ws.map((w) => `/${w}`))),
     // "tcp" is left out: it renders as no suffix, so it parses back as no protocol.
     fc

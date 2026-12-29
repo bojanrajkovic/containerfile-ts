@@ -27,6 +27,7 @@ import {
   type NonEmptyArray,
   render,
   run,
+  stopsignal,
   user,
   type ValidationError,
   workdir,
@@ -170,6 +171,14 @@ describeWithBuildKit("BuildKit parses rendered output as modeled", () => {
   it("accepts U+FEFF before --, because BuildKit reads both as part of the command", () => {
     const parsed = parseWithBuildKit(render(build([from("alpine"), run("\ufeff--x")])));
     expect(parsed.instructions[1]).toMatchObject({ args: ["\ufeff--x"], flags: [] });
+  });
+
+  it.each([
+    ["SIGRTMIN+3", "SIGRTMIN+3"],
+    ["${SIG:-SIGQUIT}", "SIGQUIT"],
+  ])("BuildKit reads STOPSIGNAL %s as %s", (signal, expected) => {
+    const parsed = parseWithBuildKit(render(build([from("alpine"), stopsignal(signal)])));
+    expect(parsed.instructions[1]?.command?.["Signal"]).toBe(expected);
   });
 
   it("COPY paths that look like an empty JSON array reach BuildKit unchanged", () => {

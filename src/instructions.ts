@@ -13,6 +13,7 @@ import type {
   ArgInstruction,
   LabelInstruction,
   UserInstruction,
+  StopsignalInstruction,
   VolumeInstruction,
   ShellInstruction,
   HealthcheckInstruction,
@@ -954,6 +955,58 @@ export function user(
       user: validatedUser,
       group: validatedGroup,
     }));
+}
+
+/**
+ * Matches a signal name from `SignalMap` in github.com/moby/sys/signal, in any case and with or
+ * without `SIG`, or a number from 1 to 64. BuildKit also accepts larger numbers, but 64 is the
+ * highest signal number on Linux.
+ */
+const SIGNAL =
+  /^(?:(?:SIG)?(?:ABRT|ALRM|BUS|CHLD|CLD|CONT|FPE|HUP|ILL|INT|IO|IOT|KILL|PIPE|POLL|PROF|PWR|QUIT|SEGV|STKFLT|STOP|SYS|TERM|TRAP|TSTP|TTIN|TTOU|URG|USR1|USR2|VTALRM|WINCH|XCPU|XFSZ|RTMIN(?:\+(?:[1-9]|1[0-5]))?|RTMAX(?:-(?:[1-9]|1[0-4]))?)|[1-9]|[1-5]\d|6[0-4])$/i;
+
+/**
+ * Create a STOPSIGNAL instruction.
+ *
+ * @param signal - A signal name (in any case, with or without `SIG`), a number from 1 to 64, or
+ *   text with a variable. When the text has a variable, the name isn't checked, because the
+ *   variable's value is unknown until the build.
+ * @returns Result with StopsignalInstruction on success, ValidationError[] on failure
+ *
+ * @example
+ * ```typescript
+ * stopsignal("SIGQUIT").match(
+ *   (instruction) => console.log(instruction), // renders as `STOPSIGNAL SIGQUIT`
+ *   (errors) => console.error(errors),
+ * );
+ * ```
+ */
+export function stopsignal(signal: string): Result<StopsignalInstruction, Array<ValidationError>> {
+  return validateNonEmptyString(signal, "signal")
+    .andThen((str) => rejectFlag(str, "signal"))
+    .andThen((str) => {
+      if (str.includes("$")) {
+        return /[\s"'\\]/.test(str)
+          ? err([
+              validationError(
+                "signal",
+                "a signal with a variable can't contain whitespace, quotes, or a backslash",
+                signal,
+              ),
+            ])
+          : ok(str);
+      }
+      return SIGNAL.test(str)
+        ? ok(str)
+        : err([
+            validationError(
+              "signal",
+              "must be a Linux signal name such as SIGTERM, or a number from 1 to 64",
+              signal,
+            ),
+          ]);
+    })
+    .map((validated) => ({ type: "STOPSIGNAL" as const, signal: validated }));
 }
 
 /**

@@ -140,6 +140,10 @@ describeWithBuildKit("parse() agrees with BuildKit", () => {
     ["shell form that looks like exec form", "FROM a\nCMD ['a','b']\nRUN [ -f /x ] && echo ok"],
     ["lower case keywords and extra spaces", "from   a   as   b\n  run   x    y   \n  cmd   z"],
     ["a doubled backslash at the end of a line", "FROM a\nRUN echo a\\\\\nRUN y"],
+    [
+      "STOPSIGNAL names, numbers, quotes, and variables",
+      'FROM a\nSTOPSIGNAL "SIGTERM"\nSTOPSIGNAL \'term\'\nSTOPSIGNAL 9\nSTOPSIGNAL "${S:-SIGQUIT}"',
+    ],
     ["ports", "FROM a\nEXPOSE 8000-8010/udp\nEXPOSE 80"],
     [
       "ENV quoting and escapes",

@@ -13,6 +13,7 @@ RUN ["npm", "ci", "--production"]
 COPY --from=builder dist/ /app/dist/
 USER root
 USER node:node
+STOPSIGNAL SIGQUIT
 VOLUME ["/data"]
 VOLUME ["/var/log", "/var/cache"]
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --start-interval=1s --retries=3 CMD ["curl", "-f", "http://localhost:8080/"]

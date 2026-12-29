@@ -244,18 +244,13 @@ describe("parse() errors", () => {
   it.each<[string, string, { line: number; field: string; message?: string; value?: unknown }]>([
     [
       "an unsupported instruction",
-      "FROM a\nSTOPSIGNAL SIGTERM",
-      { line: 2, field: "instruction", message: "STOPSIGNAL isn't supported", value: "STOPSIGNAL" },
+      "FROM a\nONBUILD RUN x",
+      { line: 2, field: "instruction", message: "ONBUILD isn't supported", value: "ONBUILD" },
     ],
     [
       "an unknown instruction",
       "FROM a\nFOO bar",
       { line: 2, field: "instruction", message: "FOO isn't supported" },
-    ],
-    [
-      "ONBUILD",
-      "FROM a\nONBUILD RUN x",
-      { line: 2, field: "instruction", message: "ONBUILD isn't supported" },
     ],
     [
       "a FROM flag",
@@ -328,7 +323,7 @@ describe("parse() errors", () => {
   });
 
   it("collects every error with its own line", () => {
-    expect(errorsOf("STOPSIGNAL x\nFOO\nFROM --x a")).toMatchObject([
+    expect(errorsOf("ONBUILD x\nFOO\nFROM --x a")).toMatchObject([
       { line: 1, field: "instruction" },
       { line: 2, field: "instruction" },
       { line: 3, field: "flag" },
@@ -361,11 +356,11 @@ describe("parse() errors", () => {
   });
 
   it("counts lines of continued instructions", () => {
-    expect(errorsOf("FROM a\nRUN a \\\n  b\n\nSTOPSIGNAL x")).toMatchObject([{ line: 5 }]);
+    expect(errorsOf("FROM a\nRUN a \\\n  b\n\nONBUILD x")).toMatchObject([{ line: 5 }]);
   });
 
   it("reports an escape directive alone, since later lines would parse wrongly", () => {
-    expect(errorsOf("# escape=`\nSTOPSIGNAL x\nFROM a")).toMatchObject([{ field: "directive" }]);
+    expect(errorsOf("# escape=`\nONBUILD x\nFROM a")).toMatchObject([{ field: "directive" }]);
   });
 
   it("drops an explicit backslash escape directive, which is the default", () => {

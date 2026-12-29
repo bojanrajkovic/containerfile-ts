@@ -7,7 +7,7 @@ Accepted
 ## Context
 
 `parse()` turns Dockerfile text into the same `Containerfile` that the factories build. The model
-is smaller than the Dockerfile language. It has no type for ONBUILD or STOPSIGNAL, and no field for
+is smaller than the Dockerfile language. It has no type for ONBUILD or MAINTAINER, and no field for
 `COPY --link`. It also forgets formatting: spacing, keyword case,
 and the original heredoc delimiter.
 

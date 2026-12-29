@@ -23,6 +23,7 @@ import {
   run,
   shell,
   shellWithHeredocs,
+  stopsignal,
   user,
   volume,
   workdir,
@@ -190,6 +191,23 @@ function mapUser({ joined }: Args): Mapped {
   }
   const colon = word.indexOf(":");
   return one(colon === -1 ? user(word) : user(word.slice(0, colon), word.slice(colon + 1)));
+}
+
+function mapStopsignal({ joined }: Args): Mapped {
+  // splitWords() removes quotes and backslashes, so the literal text '$SIG' would become a
+  // variable. Remove only double quotes around the whole value here, and let stopsignal()
+  // reject any other quote or a backslash.
+  if (joined.includes("$")) {
+    return one(stopsignal(joined.trim().replace(/^"(.*)"$/, "$1")));
+  }
+  const split = splitWords(joined);
+  if (!split.ok) {
+    return argumentsError(split.message, joined);
+  }
+  const [word, ...extra] = split.words;
+  return word === undefined || extra.length > 0
+    ? argumentsError("STOPSIGNAL takes one argument: a signal", joined)
+    : one(stopsignal(word));
 }
 
 function mapVolume({ joined }: Args): Mapped {
@@ -417,6 +435,8 @@ export function mapInstruction(keyword: string, args: Args): Mapped {
       return one(workdir(args.joined));
     case "USER":
       return mapUser(args);
+    case "STOPSIGNAL":
+      return mapStopsignal(args);
     case "VOLUME":
       return mapVolume(args);
     case "EXPOSE":

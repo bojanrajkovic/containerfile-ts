@@ -272,6 +272,36 @@ describe("parse() HEALTHCHECK", () => {
   });
 });
 
+describe("parse() STOPSIGNAL", () => {
+  it.each([
+    ["a name", "SIGTERM", "SIGTERM"],
+    ["a name with trailing spaces", "SIGTERM  ", "SIGTERM"],
+    ["a number", "9", "9"],
+    ["a double-quoted name", '"SIGTERM"', "SIGTERM"],
+    ["a single-quoted name", "'SIGTERM'", "SIGTERM"],
+    ["a variable", "$SIG", "$SIG"],
+    ["a variable with trailing spaces", "$SIG  ", "$SIG"],
+    ["a variable with a default", "${SIG:-SIGQUIT}", "${SIG:-SIGQUIT}"],
+    ["a double-quoted variable", '"$SIG"', "$SIG"],
+  ])("reads %s", (_name, text, signal) => {
+    expect(after(`STOPSIGNAL ${text}`)).toEqual([{ type: "STOPSIGNAL", signal }]);
+  });
+
+  it.each([
+    ["no signal", "", "arguments"],
+    ["two words", "SIG TERM", "arguments"],
+    ["an unterminated quote", '"SIGTERM', "arguments"],
+    ["an unknown name", "SIGTREM", "signal"],
+    ["a flag", "--x", "signal"],
+    ["a single-quoted variable, which is literal", "'$SIG'", "signal"],
+    ["an escaped variable, which is literal", "\\$SIG", "signal"],
+    ["an escaped variable in double quotes", '"\\$SIG"', "signal"],
+    ["a variable and another word", "$SIG x", "signal"],
+  ])("rejects %s", (_name, text, field) => {
+    expect(errorsOf(`FROM a\nSTOPSIGNAL ${text}`)).toMatchObject([{ line: 2, field }]);
+  });
+});
+
 describe("parse() errors for values and flags", () => {
   it.each<[string, string, { line: number; field: string; message: string; value?: unknown }]>([
     ["ENV without a value", "FROM a\nENV A", { line: 2, field: "arguments", message: "ENV A" }],
@@ -443,9 +473,9 @@ describe("parse() errors for values and flags", () => {
   });
 
   it("still rejects other RUN flags and instructions the model has no type for", () => {
-    expect(errorsOf("FROM a\nRUN --network=none x\nSTOPSIGNAL SIGTERM")).toMatchObject([
+    expect(errorsOf("FROM a\nRUN --network=none x\nONBUILD RUN y")).toMatchObject([
       { line: 2, field: "flag" },
-      { line: 3, field: "instruction", message: "STOPSIGNAL isn't supported" },
+      { line: 3, field: "instruction", message: "ONBUILD isn't supported" },
     ]);
   });
 });

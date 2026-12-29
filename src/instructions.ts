@@ -54,7 +54,7 @@ import {
   validatePortRange,
   type DockerPath,
 } from "./schemas/index.js";
-import { joinShellLines, maskQuoted, rejectFlag } from "./schemas/primitives.js";
+import { blankVariables, joinShellLines, maskQuoted, rejectFlag } from "./schemas/primitives.js";
 import {
   ValidationError,
   combineNonEmpty,
@@ -914,13 +914,20 @@ export function label(
 }
 
 /**
- * Validate one side of USER's `user[:group]`: a non-empty string with no whitespace or ":".
- * Either would change how the rendered line splits into user and group.
+ * Validate one side of USER's `user[:group]`: a non-empty string with no whitespace, and no ":"
+ * outside a variable such as `${NAME:-app}`. Whitespace, or a ":" anywhere else, would change
+ * which part of the rendered line is the user and which is the group.
  */
 function validateUserPart(value: unknown, field: string): Result<string, Array<ValidationError>> {
   return validateNonEmptyString(value, field).andThen((str) =>
-    /[\s:]/.test(str)
-      ? err([validationError(field, "must not contain whitespace or ':'", value)])
+    /\s/.test(str) || blankVariables(str).includes(":")
+      ? err([
+          validationError(
+            field,
+            "must not contain whitespace, and can contain ':' only inside a variable like ${NAME:-app}",
+            value,
+          ),
+        ])
       : ok(str),
   );
 }

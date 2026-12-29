@@ -214,7 +214,20 @@ describe("parse() instructions", () => {
     ['"$U"', "$U", null],
     ['"$U:$G"', "$U", "$G"],
     ['"$U":"$G"', "$U", "$G"],
+    ['"${U:-app}"', "${U:-app}", null],
+    ['"${U:-app}:${G:-grp}"', "${U:-app}", "${G:-grp}"],
   ])("reads USER %s without its quotes", (text, user, group) => {
+    expect(parsed(`FROM a\nUSER ${text}`)).toMatchObject({
+      instructions: [{}, { type: "USER", user, group }],
+    });
+  });
+
+  it.each([
+    ["${U:-app}", "${U:-app}", null],
+    ["${U:-app}:grp", "${U:-app}", "grp"],
+    ["app:${G:-grp}", "app", "${G:-grp}"],
+    ["${U:-${V:-app}}:${G:-grp}", "${U:-${V:-app}}", "${G:-grp}"],
+  ])("splits USER %s at the ':' outside its variables", (text, user, group) => {
     expect(parsed(`FROM a\nUSER ${text}`)).toMatchObject({
       instructions: [{}, { type: "USER", user, group }],
     });
@@ -315,7 +328,7 @@ describe("parse() errors", () => {
       { line: 2, field: "arguments", message: "USER takes one argument" },
     ],
     [
-      "a single-quoted variable in USER, which is literal",
+      "a single-quoted $X in USER, because BuildKit reads it as literal text",
       "FROM a\nUSER '$X'",
       { line: 2, field: "arguments", message: "USER with a variable" },
     ],

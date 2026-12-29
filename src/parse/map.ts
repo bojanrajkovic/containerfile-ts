@@ -27,6 +27,7 @@ import {
   volume,
   workdir,
 } from "../instructions.js";
+import { blankVariables } from "../schemas/primitives.js";
 import type { ExposeOptions, Instruction, MountOptions, NonEmptyArray } from "../types.js";
 import { type Arg, type Pair, splitArgs, splitPairs } from "./assignments.js";
 import { readFlags } from "./flags.js";
@@ -197,7 +198,7 @@ function mapUser({ joined }: Args): Mapped {
       joined,
     );
   }
-  const colon = word.indexOf(":");
+  const colon = blankVariables(word).indexOf(":");
   return one(colon === -1 ? user(word) : user(word.slice(0, colon), word.slice(colon + 1)));
 }
 

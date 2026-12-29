@@ -7,6 +7,7 @@ import {
   env,
   label,
   user,
+  stopsignal,
   volume,
   shell,
   healthcheck,
@@ -139,6 +140,7 @@ describe("values that contain dashes", () => {
     ["entrypoint", "command", entrypoint("--x")],
     ["workdir", "path", workdir("--x")],
     ["user", "user", user("--x")],
+    ["stopsignal", "signal", stopsignal("--$X")],
     ["copy", "src[0]", copy("--link", "/d")],
     ["add", "src[0]", add(["--link", "a"], "/d")],
   ])("rejects a value that BuildKit reads as a flag: %s", (_name, field, result) => {
@@ -306,6 +308,54 @@ describe("user()", () => {
 
   it("returns Err for non-string user at runtime", () => {
     expect(user(42 as unknown as string).isErr()).toBe(true);
+  });
+});
+
+describe("stopsignal()", () => {
+  it.each([
+    "SIGTERM",
+    "term",
+    "SigUsr1",
+    "SIGRTMIN",
+    "SIGRTMIN+3",
+    "RTMIN+15",
+    "RTMAX-14",
+    "1",
+    "9",
+    "64",
+    "$SIG",
+    "${SIG:-SIGQUIT}",
+    "SIG$NAME",
+  ])("accepts %j and stores it unchanged", (signal) => {
+    expect(stopsignal(signal)._unsafeUnwrap()).toEqual({ type: "STOPSIGNAL", signal });
+  });
+
+  it.each([
+    "",
+    "SIGTREM",
+    "SIG",
+    "SIGSIGTERM",
+    "SIG TERM",
+    " SIGTERM",
+    "SIGTERM\n",
+    "SIGRTMIN+0",
+    "SIGRTMIN+16",
+    "SIGRTMAX-15",
+    "0",
+    "-9",
+    "65",
+    "9.5",
+    '"SIGTERM"',
+    "'$SIG'",
+    "\\$SIG",
+    "$SIG x",
+    "$SIG\nRUN x",
+    "$SIG\\",
+    9 as unknown as string,
+  ])("rejects %j", (signal) => {
+    expect(stopsignal(signal)._unsafeUnwrapErr()).toMatchObject([
+      { field: "signal", value: signal },
+    ]);
   });
 });
 

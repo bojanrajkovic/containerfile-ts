@@ -134,6 +134,7 @@ dockerfile.match(
 | `entrypoint(command)`                | ENTRYPOINT instruction (exec form)       |
 | `arg(name, options?)`                | ARG instruction                          |
 | `label(key, value)`                  | LABEL instruction                        |
+| `stopsignal(signal)`                 | STOPSIGNAL instruction                   |
 | `comment(line, ...more)`             | Full-line comment, one argument per line |
 | `group([comment,] instructions)`     | Instructions set off by blank lines      |
 | `stage(name, instructions)`          | Named stage for multi-stage builds       |
@@ -339,6 +340,10 @@ env("NODE_ENV", "${APP_ENV}", { expand: true }); // ENV NODE_ENV="${APP_ENV}"
 
 Keys can't contain whitespace, `=`, quotes, `\`, or `$`, and can't start with `--`, which BuildKit reads as a flag.
 
+### Stop signals
+
+`stopsignal()` accepts a Linux signal name or a number from 1 to 64. Names can be in any case, and the `SIG` prefix is optional, so `SIGTERM`, `term`, and `SIGRTMIN+3` are all valid. A misspelled name is an error. When the signal contains a variable, such as `${SIG:-SIGQUIT}`, `stopsignal()` can't check the name, because the variable's value is unknown until the build. It still rejects whitespace, quotes, and backslashes.
+
 ### Line breaks
 
 Each value must fit on its rendered line. A line break would start a new instruction, and a trailing single `\` (even with spaces after it) would pull the next instruction into this one, so factories reject both. A doubled `\\` is a literal backslash and is allowed.
@@ -385,9 +390,9 @@ parse("FROM node:20\nCOPY --link . /app\nEXPOSE 99999");
 
 The output of `render(parse(text))` is a normal form of the same Dockerfile: upper-case keywords, one space between words, and `\r\n` read as `\n`. A `FROM` starts each stage, and a stage with two or more blank-line blocks becomes one group per block. A stage is named by its `AS` value, or `stage-<index>` counting from 0.
 
-Input the model can't represent is an error, never dropped silently. `parse()` reads `FROM`, `RUN`, `CMD`, `ENTRYPOINT`, `WORKDIR`, `USER`, `VOLUME`, `EXPOSE`, `SHELL`, `ENV`, `LABEL`, `ARG`, `COPY`, `ADD`, `HEALTHCHECK`, and comments. These return an error:
+Input the model can't represent is an error, never dropped silently. `parse()` reads `FROM`, `RUN`, `CMD`, `ENTRYPOINT`, `WORKDIR`, `USER`, `STOPSIGNAL`, `VOLUME`, `EXPOSE`, `SHELL`, `ENV`, `LABEL`, `ARG`, `COPY`, `ADD`, `HEALTHCHECK`, and comments. These return an error:
 
-- Any other instruction, such as `ONBUILD` or `STOPSIGNAL`.
+- Any other instruction, such as `ONBUILD` or `MAINTAINER`.
 - A flag the instruction doesn't take, a repeated flag, or a flag written with a space (`--chown app:app`). The flags read are `FROM --platform`, `COPY --from --chown --chmod`, `ADD --chown --chmod`, `RUN --mount` (which can repeat), and the five `HEALTHCHECK` flags. Values can't contain quotes or a backslash.
 - A `--mount` the model can't hold: an unknown type or key, a key the type doesn't take (`size` on a cache mount), a missing `target` on a bind, cache, or tmpfs mount, or a path or id with a comma or whitespace.
 - A heredoc with no terminating line.

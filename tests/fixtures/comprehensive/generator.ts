@@ -6,6 +6,7 @@ import {
   arg,
   label,
   user,
+  stopsignal,
   volume,
   shell,
   healthcheck,
@@ -82,6 +83,9 @@ const result = containerfile([
   // USER with user only, then user and group
   user("root"),
   user("node", "node"),
+
+  // STOPSIGNAL instruction
+  stopsignal("SIGQUIT"),
 
   // VOLUME with a single path and with several
   volume("/data"),

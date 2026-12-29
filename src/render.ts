@@ -15,6 +15,7 @@ import type {
   ArgInstruction,
   LabelInstruction,
   UserInstruction,
+  StopsignalInstruction,
   VolumeInstruction,
   ShellInstruction,
   HealthcheckInstruction,
@@ -250,6 +251,10 @@ function renderUser(instruction: UserInstruction): string {
     : `USER ${instruction.user}:${instruction.group}`;
 }
 
+function renderStopsignal(instruction: StopsignalInstruction): string {
+  return `STOPSIGNAL ${instruction.signal}`;
+}
+
 // Always JSON form: it stays correct when a path contains spaces.
 function renderVolume(instruction: VolumeInstruction): string {
   return `VOLUME ${formatArray(instruction.paths)}`;
@@ -309,6 +314,7 @@ const renderers: {
   ARG: renderArg,
   LABEL: renderLabel,
   USER: renderUser,
+  STOPSIGNAL: renderStopsignal,
   VOLUME: renderVolume,
   SHELL: renderShell,
   HEALTHCHECK: renderHealthcheck,

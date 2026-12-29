@@ -158,6 +158,7 @@ type Instruction =
   | ArgInstruction
   | LabelInstruction
   | UserInstruction
+  | StopsignalInstruction
   | VolumeInstruction
   | ShellInstruction
   | HealthcheckInstruction
@@ -237,6 +238,7 @@ Factory functions create instruction objects with validation. All return `Result
 | `arg`               | `(name: string, options?: ArgOptions): Result<ArgInstruction, ValidationError[]>`                                                                                                 | `defaultValue` quoted and literal; `expand` as for `env`                                                                             |
 | `label`             | `(key: string, value: string, options?: ValueOptions): Result<LabelInstruction, ValidationError[]>`                                                                               | Value quoted and literal; `expand` as for `env`                                                                                      |
 | `user`              | `(user: string, group?: string): Result<UserInstruction, ValidationError[]>`                                                                                                      | In both: no whitespace, and `:` only inside a variable                                                                               |
+| `stopsignal`        | `(signal: string): Result<StopsignalInstruction, ValidationError[]>`                                                                                                              | A Linux signal name, a number from 1 to 64, or text with a variable                                                                  |
 | `volume`            | `(paths: string \| ReadonlyArray<string>): Result<VolumeInstruction, ValidationError[]>`                                                                                          | Always renders JSON form                                                                                                             |
 | `shell`             | `(command: ReadonlyArray<string>): Result<ShellInstruction, ValidationError[]>`                                                                                                   | Exec form only                                                                                                                       |
 | `healthcheck`       | `(command: string \| ReadonlyArray<string>, options?: HealthcheckOptions): Result<HealthcheckInstruction, ValidationError[]>`                                                     | `interval`, `timeout`, `startPeriod`, `startInterval` (non-negative `Temporal.Duration`, hours or smaller), `retries` (integer >= 1) |
@@ -279,7 +281,7 @@ Rendering behavior:
 
 `render(parse(text))` is the normal form of the same Dockerfile: `parse(render(cf))` keeps every instruction and renders the same text (adjacent comments join, and stage names come from `AS`). The decision to error instead of dropping or rewriting is in `adrs/00-parser-errors-on-unrepresentable-input.md`.
 
-- **Instructions read:** FROM, RUN, CMD, ENTRYPOINT, WORKDIR, USER, VOLUME, EXPOSE, SHELL, ENV, LABEL, ARG, COPY, ADD, HEALTHCHECK, and comments. These are errors, because the model can't hold them: any other instruction (ONBUILD, STOPSIGNAL, MAINTAINER, unknown keywords), a flag an instruction doesn't take, a `--mount` outside the model, an unterminated heredoc, a `RUN` that is only an empty heredoc, a `COPY` or `ADD` path that contains whitespace and isn't in JSON form, and a `# escape=` other than `\`. A `# escape=\` line is dropped.
+- **Instructions read:** FROM, RUN, CMD, ENTRYPOINT, WORKDIR, USER, STOPSIGNAL, VOLUME, EXPOSE, SHELL, ENV, LABEL, ARG, COPY, ADD, HEALTHCHECK, and comments. These are errors, because the model can't hold them: any other instruction (ONBUILD, MAINTAINER, unknown keywords), a flag an instruction doesn't take, a `--mount` outside the model, an unterminated heredoc, a `RUN` that is only an empty heredoc, a `COPY` or `ADD` path that contains whitespace and isn't in JSON form, and a `# escape=` other than `\`. A `# escape=\` line is dropped.
 - **Source reading:** `parse/source.ts` uses `@e2b/dockerfile-utils` to find the lines of each instruction and heredoc body. The library throws at the first instruction it can't parse. To report every error, `locate()` records that instruction, blanks out its lines, and parses again. CRLF becomes LF first. `parse()` and the factories use `trimLeadingSpace()` to strip the leading characters that BuildKit treats as whitespace. Those include U+0085 but not U+FEFF, unlike JavaScript's `\s`.
 - **Exec form:** `JSON.parse` of the text with continuations joined decides it, and only an array of strings counts. `CMD ['a','b']` is shell form.
 - **Shell form:** the text stays as written, continuations included, with comment and blank lines inside a continuation removed. A removed comment moves above its instruction. The parser never produces `chain()`.
@@ -292,6 +294,7 @@ Rendering behavior:
 - **Mounts:** `parse/mounts.ts` `parseMount()` reads one `--mount=` value as BuildKit does: comma-separated fields, keys and `type` in any case, `type` defaulting to `bind`, the aliases `src`, `dst`, `destination`, and `ro`, `rw`, `required` bare or `=true`/`=false` (strconv.ParseBool spellings). It checks each key against the keys the type takes, reads `mode` as octal, and leaves value checks (paths, ids, ranges) to the mount factory, whose errors come back as `mounts[i].field`. A mount has no quotes, because `readFlags` rejects them.
 - **Heredocs:** `source.ts` returns each instruction's heredocs (name, `expand`, `chomp`, and body lines), or `"unterminated"`. A `RUN` that is only a heredoc becomes `heredoc()` whether or not its name is quoted, because BuildKit ignores the quotes there. One quoted heredoc at the end of a command becomes `heredoc()` with an interpreter. Any other command becomes `shellWithHeredocs()`. `COPY` and `ADD` heredocs become `inlineFile()` sources. For `<<-`, `parse()` strips the body's leading tabs. In `shellWithHeredocs()`, it leaves the tabs, and the shell strips them.
 - **ENV, LABEL, ARG:** `parse/assignments.ts` reads `name=value` words and the old `ENV name value` form with BuildKit's quote rules: single quotes are literal, double quotes escape only `"`, `$`, and `\`, and a backslash outside quotes escapes the next character. `expand` is true when the value has a `$` BuildKit would expand. Several pairs split into one instruction each, except an `ENV` with an expanding value, which is an error. Values `QuotedValue` can't hold are errors: a literal `$` next to an expanding one, and a variable name followed by a quote or escape (`$A\b`). A `$` before a quote or backslash is literal, because BuildKit reads a variable name only from the characters right after the `$`.
+- **STOPSIGNAL:** `parse()` removes the quotes from a name or number. When the text has a `$`, `parse()` removes only double quotes around the whole value. Any other quote or a backslash is a `signal` error, because it can make the `$` literal.
 - **HEALTHCHECK:** `NONE`, or `CMD` with flags before it. Durations go through `parseDuration()` from `@bojanrajkovic/go-duration`, so `90s` renders back as `1m30s`. A continued shell command is joined into one line.
 
 ### Editing
@@ -366,6 +369,7 @@ All factory functions validate inputs and return Results:
   - the first `COPY` or `ADD` source
   - the `WORKDIR` path
   - the `USER` user
+  - the `STOPSIGNAL` signal
   - `ENV`, `LABEL`, and `ARG` keys
 
   Exec-form commands and `HEALTHCHECK` commands can start with `--`.
@@ -676,8 +680,6 @@ Architecture Decision Records go in `adrs/` with sequential filenames:
 Track future tasks, enhancements, and bugs using [GitHub Issues](https://github.com/bojanrajkovic/containerfile-ts/issues).
 
 **Before creating issues:** Show the user the proposed title, body, and labels for each issue and ask for feedback before creating it.
-
-Historical context for potential future instructions is in `docs/future-instructions.md`.
 
 ## Implementation Status
 

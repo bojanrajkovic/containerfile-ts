@@ -264,6 +264,22 @@ describe("user()", () => {
     expect(user("${APP_USER}", "${APP_GROUP}").isOk()).toBe(true);
   });
 
+  it.each(["${X:-app}", "${X:+app}", "${A:-${B:-app}}", "u${X:-1}"])(
+    "accepts a ':' inside the variable %s",
+    (text) => {
+      expect(user(text, text)._unsafeUnwrap()).toEqual({ type: "USER", user: text, group: text });
+    },
+  );
+
+  it.each(["${X:-app}:b", "${X:-a b}", "${X:-app", "$X:-app}"])("returns Err for %s", (text) => {
+    expect(user(text)._unsafeUnwrapErr()).toMatchObject([{ field: "user", value: text }]);
+  });
+
+  it("accepts variables nested deeper than the call stack allows", { timeout: 30_000 }, () => {
+    const depth = 12_000;
+    expect(user("${a-".repeat(depth) + "}".repeat(depth)).isOk()).toBe(true);
+  });
+
   it("returns Err for empty user", () => {
     const result = user("");
     expect(result._unsafeUnwrapErr()[0]?.field).toBe("user");

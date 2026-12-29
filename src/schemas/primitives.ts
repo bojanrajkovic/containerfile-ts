@@ -98,10 +98,23 @@ const VARIABLE =
 /** Replace every variable in `text`, working from the innermost ones outward. */
 function replaceVariables(
   text: string,
-  replacement: (defaultWord: string | undefined) => string,
+  replacement: (defaultWord: string | undefined, variable: string) => string,
 ): string {
-  const replaced = text.replace(VARIABLE, (_match, word?: string) => replacement(word));
-  return replaced === text ? text : replaceVariables(replaced, replacement);
+  let previous: string;
+  let replaced = text;
+  do {
+    previous = replaced;
+    replaced = previous.replace(VARIABLE, (variable, word?: string) => replacement(word, variable));
+  } while (replaced !== previous);
+  return replaced;
+}
+
+/**
+ * Replace each character of every variable in `text` with a space. A search for a separator then
+ * skips the variables, and the index it returns is also correct in `text`.
+ */
+export function blankVariables(text: string): string {
+  return replaceVariables(text, (_word, variable) => " ".repeat(variable.length));
 }
 
 /**

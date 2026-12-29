@@ -137,6 +137,7 @@ describeWithBuildKit("parse() agrees with BuildKit", () => {
     ["a comment inside a continuation", "FROM a\nRUN one \\\n  # inner\n  && two\nRUN y"],
     ["exec form over several lines", 'FROM a\nRUN ["a", \\\n  "b c"]'],
     ["quoted words", "FROM a\nVOLUME \"/a\" '/c' /d\nUSER app:grp\nWORKDIR /my app"],
+    ["USER with quoted variables", 'FROM a\nUSER "$U"\nUSER "${U}":"$G"'],
     ["shell form that looks like exec form", "FROM a\nCMD ['a','b']\nRUN [ -f /x ] && echo ok"],
     ["lower case keywords and extra spaces", "from   a   as   b\n  run   x    y   \n  cmd   z"],
     ["a doubled backslash at the end of a line", "FROM a\nRUN echo a\\\\\nRUN y"],

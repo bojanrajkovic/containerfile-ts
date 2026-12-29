@@ -188,6 +188,15 @@ function mapUser({ joined }: Args): Mapped {
   if (word === undefined || extra.length > 0) {
     return argumentsError("USER takes one argument: user or user:group", joined);
   }
+  // splitWords() removes quotes and backslashes, so the literal text '$X' would become a
+  // variable. Only double quotes around the user, the group, or both are safe to remove.
+  const written = joined.replace(/(^|:)"([^"]*)"(?=:|\s*$)/g, "$1$2");
+  if (written.includes("$") && /["'\\]/.test(written)) {
+    return argumentsError(
+      "USER with a variable can't contain a backslash, or any quotes except double quotes around the user, the group, or both",
+      joined,
+    );
+  }
   const colon = word.indexOf(":");
   return one(colon === -1 ? user(word) : user(word.slice(0, colon), word.slice(colon + 1)));
 }

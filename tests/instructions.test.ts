@@ -273,6 +273,11 @@ describe("user()", () => {
     expect(user(text)._unsafeUnwrapErr()).toMatchObject([{ field: "user", value: text }]);
   });
 
+  it("accepts variables nested deeper than the call stack allows", { timeout: 30_000 }, () => {
+    const depth = 12_000;
+    expect(user("${a-".repeat(depth) + "}".repeat(depth)).isOk()).toBe(true);
+  });
+
   it("returns Err for empty user", () => {
     const result = user("");
     expect(result._unsafeUnwrapErr()[0]?.field).toBe("user");

@@ -100,8 +100,13 @@ function replaceVariables(
   text: string,
   replacement: (defaultWord: string | undefined, variable: string) => string,
 ): string {
-  const replaced = text.replace(VARIABLE, (variable, word?: string) => replacement(word, variable));
-  return replaced === text ? text : replaceVariables(replaced, replacement);
+  let previous: string;
+  let replaced = text;
+  do {
+    previous = replaced;
+    replaced = previous.replace(VARIABLE, (variable, word?: string) => replacement(word, variable));
+  } while (replaced !== previous);
+  return replaced;
 }
 
 /**
